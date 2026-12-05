@@ -459,3 +459,14 @@ ol.wiz > li[data-state="todo"] { border-style: dashed; }
 body.ui-idle .stage-tools { opacity: 0; }
 body.ui-idle .world-map { opacity: .35; }
 body.ui-idle .readout { opacity: .45; }
+/* Voyage: a compact icon sidebar and less padding, so the world gets the screen */
+@media (min-width: 901px) {
+  body[data-view="live"] .app { grid-template-columns: 76px 1fr; }
+  body[data-view="live"] .sidebar { padding-left: 10px; padding-right: 10px; align-items: stretch; }
+  body[data-view="live"] .brand span, body[data-view="live"] .brand small, body[data-view="live"] .nav button span, body[data-view="live"] .sidebar-foot { display: none; }
+  body[data-view="live"] .brand { justify-content: center; padding: 2px 0; }
+  body[data-view="live"] .nav button { justify-content: center; padding: 11px 0; }
+  body[data-view="live"] .view[data-view="live"] { padding: 10px; }
+}
+.stage:fullscreen { border-radius: 0; border: 0; }
+.stage:fullscreen .mind-hud { bottom: 24px; }

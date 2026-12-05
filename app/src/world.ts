@@ -648,10 +648,104 @@ export class World {
     this.buildArmScene();
 
     this.setSpec(this.specV);
+    // VR: the camera rides a rig; on a headset the rig stands you on the deck and your head moves the view
+    this.renderer.xr.enabled = true;
+    this.scene.add(this.rig);
+    this.rig.add(this.camera);
     this.ok = true;
     this.last = performance.now();
     this.renderer.setAnimationLoop(t => this.frame(t));
     return true;
+  }
+
+  // ---------------------------------------------------------------- VR (WebXR: Meta Quest browser and other headsets)
+  private rig = new THREE.Group();
+  private vrHud: { mesh: THREE.Mesh; ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture; t: number; text: string } | null = null;
+  private vrSession: XRSession | null = null;
+  /** Whether a headset is showing the world now. */
+  get inVR(): boolean { return !!this.renderer?.xr?.isPresenting; }
+  /** Whether this browser offers immersive VR (a headset browser, or a desktop with a headset attached). */
+  static async vrSupported(): Promise<boolean> {
+    try { return !!(navigator as Navigator & { xr?: XRSystem }).xr && await (navigator as Navigator & { xr: XRSystem }).xr.isSessionSupported("immersive-vr"); }
+    catch { return false; }
+  }
+  /** Enter VR on the ship's deck. Returns an error message, or null. */
+  async enterVR(): Promise<string | null> {
+    const xr = (navigator as Navigator & { xr?: XRSystem }).xr;
+    if (!this.ok || !xr) return "This browser has no WebXR. Open the app in the Meta Quest browser.";
+    if (this.vrSession) { await this.vrSession.end(); return null; }
+    try {
+      const session = await xr.requestSession("immersive-vr", { optionalFeatures: ["local-floor"] });
+      this.vrSession = session;
+      session.addEventListener("end", () => this.exitedVR());
+      this.renderer.xr.setReferenceSpaceType("local-floor");
+      await this.renderer.xr.setSession(session);
+      this.controls.enabled = false;
+      if (!this.vrHud) this.buildVrHud();
+      this.vrHud!.mesh.visible = true;
+      return null;
+    } catch (e) {
+      this.vrSession = null;
+      return `Couldn't start VR: ${(e as Error).message}`;
+    }
+  }
+  private exitedVR() {
+    this.vrSession = null;
+    this.rig.position.set(0, 0, 0); this.rig.rotation.set(0, 0, 0); this.rig.updateMatrixWorld();
+    this.camera.quaternion.identity(); this.camera.scale.set(1, 1, 1);
+    this.camera.position.set(this.pos.x - Math.cos(this.heading) * 30, this.pos.y + 12, this.pos.z - Math.sin(this.heading) * 30);
+    this.controls.enabled = this.mode === "world";
+    if (this.vrHud) this.vrHud.mesh.visible = false;
+    this.resize();
+  }
+  /** A small dashboard on the deck, a metre ahead and below eye level: stage, calm meter and what a command does. */
+  private buildVrHud() {
+    const c = document.createElement("canvas");
+    c.width = 1024; c.height = 256;
+    const ctx = c.getContext("2d")!;
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.25), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, fog: false }));
+    mesh.position.set(0, 1.0, -1.1);
+    mesh.rotation.x = -0.45;
+    mesh.renderOrder = 10;
+    this.rig.add(mesh);
+    this.vrHud = { mesh, ctx, tex, t: 0, text: "" };
+  }
+  private updateVrHud(dt: number) {
+    const H = this.vrHud;
+    if (!H) return;
+    H.t -= dt;
+    if (H.t > 0) return;
+    H.t = 0.25;
+    const S = this.stageInfo, lan = this.lantern, helm = this.helm;
+    const title = S ? S.title : this.realm.title;
+    const hint = this.aiming ? "Rocks ahead · focus to steer clear" : S?.phase === "gate" ? "The way is open"
+      : S ? (S.breathe ? "Breathe with the swell" : "Settle to leave") : lan?.step === "kindle" ? "Focus to light the lantern"
+      : lan?.step === "send" ? "Relax to send the flame" : helm ? `Helm: ${helm === "ahead" ? "full sail" : helm} · focus to take it` : "";
+    const key = `${title}|${hint}|${S ? Math.round(S.progress * 50) : -1}`;
+    if (key === H.text) return;
+    H.text = key;
+    const g = H.ctx, W = 1024;
+    g.clearRect(0, 0, W, 256);
+    g.fillStyle = "rgba(10,13,18,0.72)";
+    g.beginPath(); g.roundRect(8, 8, W - 16, 240, 36); g.fill();
+    g.fillStyle = "#ffd58a"; g.font = "600 54px Georgia, serif"; g.textBaseline = "top";
+    g.fillText(title, 44, 34, W - 88);
+    g.fillStyle = "#eef2f5"; g.font = "500 40px system-ui, sans-serif";
+    g.fillText(hint, 44, 112, W - 88);
+    if (S) {
+      g.fillStyle = "rgba(255,255,255,0.18)"; g.fillRect(44, 190, W - 88, 22);
+      g.fillStyle = "#8fd0c8"; g.fillRect(44, 190, (W - 88) * S.progress, 22);
+    }
+    H.tex.needsUpdate = true;
+  }
+  /** Stand the rig at the bow, ahead of the sail, facing forward; the ship carries you, your head looks around. */
+  private placeRig() {
+    const h = this.heading, back = 2.0;   // ship-local x: the mast is at 0.3, the stem at 3.4
+    this.rig.position.set(this.pos.x + Math.cos(h) * back, this.terrain.waterY + 0.3 + (this.ship.position.y - this.terrain.waterY) * 0.3, this.pos.z + Math.sin(h) * back);
+    this.rig.rotation.set(0, -h - Math.PI / 2, 0);   // the rig's forward (-z) along the ship's heading
+    this.rig.updateMatrixWorld();
   }
 
   // ---------------------------------------------------------------- inner world
@@ -1485,10 +1579,11 @@ export class World {
     this.sunLight.target.position.copy(this.pos);
     this.updateVoyage(dt);
     this.moveExplorer(dt, motion, ar, va);
+    const vr = this.inVR;
     const prev = this.controls.target.clone();
     this.controls.target.copy(this.pos);
-    this.camera.position.add(this.pos.clone().sub(prev));
-    if (this.autoRotate && this.time - this.lastInteract > 3 && (this.explore || this.keys.size)) {
+    if (!vr) this.camera.position.add(this.pos.clone().sub(prev));
+    if (!vr && this.autoRotate && this.time - this.lastInteract > 3 && (this.explore || this.keys.size)) {
       const off = this.camera.position.clone().sub(this.pos);
       const az = Math.atan2(off.z, off.x), want = this.heading + Math.PI;
       let d = want - az;
@@ -1502,8 +1597,8 @@ export class World {
     const gnd = this.terrain.surface(this.camera.position.x, this.camera.position.z);
     const floor = gnd + (this.shipMode && gnd > this.terrain.waterY + 0.3 ? 17 : 1.5);
     this.camFloor = floor > this.camFloor ? this.camFloor + (floor - this.camFloor) * Math.min(1, dt * 4) : floor;   // rise smoothly at the coast
-    if (this.camera.position.y < this.camFloor) this.camera.position.y = this.camFloor;
-    if (this.mode === "world") {   // keep the explorer in sight: rise over any hill between the camera and it
+    if (!vr && this.camera.position.y < this.camFloor) this.camera.position.y = this.camFloor;
+    if (this.mode === "world" && !vr) {   // keep the explorer in sight: rise over any hill between the camera and it
       const t = this.controls.target, c = this.camera.position;
       let need = -Infinity;
       for (let k = 1; k <= 8; k++) {
@@ -1513,10 +1608,11 @@ export class World {
       need = Math.min(need, t.y + 70);
       if (need > c.y) c.y += (need - c.y) * Math.min(1, dt * 5);
     }
-    this.controls.update();
-    this.sky.position.copy(this.camera.position);
-    this.water.position.x = Math.round(this.camera.position.x / CHUNK) * CHUNK;
-    this.water.position.z = Math.round(this.camera.position.z / CHUNK) * CHUNK;
+    if (!vr) this.controls.update();
+    const eye = vr ? this.rig.position : this.camera.position;   // in VR the camera's own position is relative to the rig
+    this.sky.position.copy(eye);
+    this.water.position.x = Math.round(eye.x / CHUNK) * CHUNK;
+    this.water.position.z = Math.round(eye.z / CHUNK) * CHUNK;
 
     (this.orb.material as THREE.MeshBasicMaterial).color.copy(U.uAccent.value).lerp(new THREE.Color(0xffffff), 0.35);
     (this.halo.material as THREE.SpriteMaterial).color.copy(U.uAccent.value);
@@ -1530,6 +1626,7 @@ export class World {
       this.ship.rotation.set(roll, -this.heading, pitch, "YXZ");
       this.ship.updateMatrixWorld();
       this.orb.position.set(0.3, MAST + 0.35, 0).applyMatrix4(this.ship.matrixWorld);
+      if (this.inVR) { this.placeRig(); this.updateVrHud(dt); }
       this.orb.scale.setScalar(0.55);
       this.updateShipLook(dt);
     } else {
@@ -2210,7 +2307,7 @@ export class World {
   }
 
   private resize() {
-    if (!this.host) return;
+    if (!this.host || this.inVR) return;
     const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight);
     this.renderer.setSize(w, h, false);
     for (const c of [this.camera, this.armCamera]) { c.aspect = w / h; c.updateProjectionMatrix(); }
@@ -2249,14 +2346,15 @@ export class World {
     // smoothing + slew limit: brightness can never flash (see safety.ts, WCAG 2.3.1)
     this.cur.v = slewToward(this.cur.v, this.target.v, dt);
     this.cur.a = slewToward(this.cur.a, this.target.a, dt);
-    if (!this.host || this.host.clientWidth === 0 || document.hidden) return;   // view not on screen
+    const vr = this.inVR;
+    if (!vr && (!this.host || this.host.clientWidth === 0 || document.hidden)) return;   // view not on screen
     if (this.paused && t - this.lastRender < 1000) return;   // ~1 fps while hidden behind a card
     if (this.mode === "world") {
       this.updateWorld(dt, motion);
       this.streamChunks(this.chunks.size < 9 ? 40 : 6);
       this.placeArrived();
     } else this.updateArm();
-    if (!this.paused) this.adapt(dt);
+    if (!this.paused && !vr) this.adapt(dt);   // the headset sets its own resolution
     this.lastRender = t;
     if (this.mode === "world") this.renderer.render(this.scene, this.camera);
     else this.renderer.render(this.armScene, this.armCamera);

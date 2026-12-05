@@ -439,7 +439,8 @@ def check_mind_control(page):
     # a regulation stage: the stress sea holds the ship until calm is sustained, then a gate opens and it sails out
     # (no personal-state model here: the realm and the calm evidence come from the held affect)
     page.evaluate("""(() => { const w = window.emotif.world; w.updateRealm = () => {}; w.realmName = 'stress'; w.myth = null; w.realmW = 1;
-      w.setBrainState = () => {}; w.statesLive = false; })()""")
+      w.setBrainState = () => {}; w.statesLive = false;
+      w.nextHazardAt = 1e9; for (const h of w.hazards) w.scene.remove(h.g); w.hazards = []; })()""")
     wait(page, "window.emotif.world.stageInfo !== null && window.emotif.world.calmProgress !== null", 10, "a stage starts in the stress realm")
     wait(page, "!document.getElementById('stageName').hidden && document.getElementById('stageName').textContent.includes('Scylla') && document.getElementById('stageName').title.includes('Odyssey')", 5, "stage named in the bar with its source")
     page.evaluate("window.emotif.mind.update = () => ({ level: -1.2, command: 'relax', holdFor: 2, held: false })")

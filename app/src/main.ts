@@ -194,6 +194,7 @@ class App {
       };
       ($("worldExplore") as HTMLInputElement).checked = this.world.explore;
       this.world.breathEl = $("breathDot");
+      void World.vrSupported().then(ok => { $("vrBtn").hidden = !ok; });
       // overlays fade when the pointer rests, so the world is what you see
       const vp = $("liveViewport");
       let idle = 0;
@@ -228,7 +229,10 @@ class App {
     window.addEventListener("keydown", e => {
       if (e.key === "Escape" && this.arm.enabled) this.estop();
       else if (e.key === "Escape" && !$("welcome").hidden) this.showWelcome(false);
+      else if ((e.key === "f" || e.key === "F") && this.view === "live" && !e.ctrlKey && !e.metaKey && !e.altKey
+        && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement)) this.toggleFullscreen();
     });
+    document.addEventListener("fullscreenchange", () => { $("fsBtn").textContent = document.fullscreenElement ? "Exit full screen" : "Full screen"; });
   }
 
   // ---------------------------------------------------------------- shell
@@ -237,7 +241,7 @@ class App {
     const tab = h("nav", { class: "tabbar", "aria-label": "Sections" });
     for (const [v, label, icon, short] of VIEWS) {
       if (!TABS.includes(v)) continue;
-      nav.append(h("button", { "data-view": v, onclick: () => this.go(v), html: `${ICONS[icon]}<span>${label}</span>` }));
+      nav.append(h("button", { "data-view": v, onclick: () => this.go(v), "aria-label": label, title: label, html: `${ICONS[icon]}<span>${label}</span>` }));
       tab.append(h("button", { "data-view": v, onclick: () => this.go(v), "aria-label": label, html: `${ICONS[icon]}<span>${short}</span>` }));
     }
     const app = h("div", { class: "app" },
@@ -288,6 +292,7 @@ class App {
     if (!VIEWS.some(x => x[0] === v)) v = "live";
     this.view = v;
     store.set("view", v);
+    document.body.dataset.view = v;   // the Voyage view gets a compact sidebar and a bigger world
     document.querySelectorAll<HTMLElement>(".view").forEach(s => { s.hidden = s.dataset.view !== v; });
     document.querySelectorAll<HTMLElement>(".nav button, .tabbar button").forEach(b => {
       if (b.dataset.view === (PARENT[v] ?? v)) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
@@ -300,6 +305,20 @@ class App {
     if (v === "models") this.renderModelDetail();
     if (v === "setup") this.renderMontage();
     if (v === "method") this.renderMethod();
+  }
+
+  async toggleVR() {
+    const err = await this.world.enterVR();
+    if (err) this.setSourceStatus(err, "error");
+    $("vrBtn").textContent = this.world.inVR ? "Exit VR" : "Enter VR";
+    const poll = window.setInterval(() => { if (!this.world.inVR) { $("vrBtn").textContent = "Enter VR"; clearInterval(poll); } }, 1000);
+  }
+
+  /** The world (and its HUD) fills the screen; Esc or F leaves. */
+  toggleFullscreen() {
+    const st = $("liveViewport").parentElement!;
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else if (st.requestFullscreen) void st.requestFullscreen().catch(() => {});
   }
 
   setSound(on: boolean) {
@@ -386,7 +405,9 @@ class App {
 
           h("div", { class: "stage-tools" },
             h("button", { class: "btn small", onclick: () => { this.world.focusArm(false); this.world.resumeAutoRotate(); } }, "Recentre"),
-            h("button", { class: "btn small", id: "sideBtn", "aria-pressed": "false", onclick: () => this.setSidePanel(!document.body.classList.contains("side-open")) }, "Mood panel")),
+            h("button", { class: "btn small", id: "sideBtn", "aria-pressed": "false", onclick: () => this.setSidePanel(!document.body.classList.contains("side-open")) }, "Mood panel"),
+            h("button", { class: "btn small", id: "fsBtn", title: "Full screen (F)", onclick: () => this.toggleFullscreen() }, "Full screen"),
+            h("button", { class: "btn small", id: "vrBtn", hidden: true, title: "Stand on the deck in a VR headset (Meta Quest browser)", onclick: () => void this.toggleVR() }, "Enter VR")),
           h("div", { class: "base-card", id: "baseCard", hidden: true },
             h("div", { class: "base-top" }, h("b", {}, "Resting baseline"), h("span", { class: "num", id: "baseTime" }, "")),
             h("div", { class: "meter" }, h("i", { id: "baseBar" })),
