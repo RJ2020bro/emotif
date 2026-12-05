@@ -441,7 +441,7 @@ def check_mind_control(page):
     page.evaluate("""(() => { const w = window.emotif.world; w.updateRealm = () => {}; w.realmName = 'stress'; w.myth = null; w.realmW = 1;
       w.setBrainState = () => {}; w.statesLive = false; })()""")
     wait(page, "window.emotif.world.stageInfo !== null && window.emotif.world.calmProgress !== null", 10, "a stage starts in the stress realm")
-    wait(page, "!document.getElementById('stageCard').hidden && document.getElementById('stageRef').textContent.includes('Odyssey')", 5, "stage card names the source")
+    wait(page, "!document.getElementById('stageName').hidden && document.getElementById('stageName').textContent.includes('Scylla') && document.getElementById('stageName').title.includes('Odyssey')", 5, "stage named in the bar with its source")
     page.evaluate("window.emotif.mind.update = () => ({ level: -1.2, command: 'relax', holdFor: 2, held: false })")
     wait(page, "window.emotif.world.calmProgress >= 0.1", 20, "relaxing calms the sea")
     page.evaluate("(() => { const w = window.emotif.world; clearInterval(w.setMoodHold); w.setMoodHold = setInterval(() => { w.target = { v: 0.6, a: -0.3 }; w.cur = { v: 0.6, a: -0.3 }; }, 50); })()")

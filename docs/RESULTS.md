@@ -185,6 +185,26 @@ Sections 3–3e audit the classifier. Here each held-out person's real recording
 
 Limits: synthetic artifacts are idealized (fixed spatial gains, Gaussian blinks, band-limited noise; real EMG reaches below 20 Hz, tested only by the 13–45 Hz variant); normalization is frozen at the clean session (the app's default "auto" mode keeps updating it, which would partly absorb sustained artifacts); weather is simulated from the state machine, not rendered; temperature calibration of the shipped models is not applied (it changes only the Kalman weight); one seed.
 
+## 3g. Cross-stimulus test: decoders recognise the game, not the emotion (`research/cross_game.py`, `research/model_search.py` → `results/cross_game/`, `results/model_search/`, `fig_cross_game.png`)
+
+GAMEEMO gives every person the same four games, each with one fixed label (a 2×2 design: game 0 unpleasant/calm, 1 pleasant/calm, 2 unpleasant/aroused, 3 pleasant/aroused). A decoder can therefore score out-of-person by recognising *which game* is playing. The test trains on one pair of games and tests on the other pair with the same label contrast, in people the model never saw: valence on the calm games (0 vs 1) → tested on the aroused games (2 vs 3) and back; arousal on the unpleasant games (0 vs 2) → tested on the pleasant ones (1 vs 3) and back. Features are the deployed brain-only features. AUC is reported because a constant offset between games would otherwise push every window to one class.
+
+| Target | Model | Same games, new people (bacc / AUC) | Other games, new people (bacc / AUC) |
+|---|---|---|---|
+| Valence | Logistic regression (deployed) | 0.590 / 0.626 | 0.500 / 0.497 |
+| Valence | MLP (64 hidden) | 0.724 / 0.791 | 0.485 / 0.479 |
+| Valence | Gradient-boosted trees | 0.702 / 0.772 | 0.484 / 0.475 |
+| Arousal | Logistic regression (deployed) | 0.579 / 0.605 | 0.502 / 0.502 |
+| Arousal | MLP | 0.728 / 0.798 | 0.506 / 0.510 |
+| Arousal | Gradient-boosted trees | 0.689 / 0.757 | 0.495 / 0.489 |
+
+- **Every decoder falls to chance across games.** On GAMEEMO, "emotion" decoding out-of-person is game recognition, for linear and nonlinear models alike, even after the face is removed. This is the block-design confound described for EEG image decoding by Li et al. (2021), here shown for consumer-EEG emotion.
+- **Bigger models look better and are worse.** A model search over the full 4-game LOSO (`model_search.py`) found an MLP at 0.667 valence (face R² 0.057) against 0.569 for the deployed logistic regression, but the cross-game test shows the gain is better game recognition. Removing each recording's mean drops the linear models to exactly 0.500 while trees still score 0.684, consistent with game-specific dynamics rather than a sustained state. No model was deployed from this search.
+- **What this means for Emotif:** the shipped GAMEEMO decoder can't be claimed to read emotion; it is a demonstration. The defensible path is per-person calibration validated across *different tasks for the same state*. The app's personal-state model already holds out one whole task block at a time with a permutation test (`app/src/states.ts`), which is exactly this test when each state is calibrated with different tasks, as in Session 1 of the study.
+- **What this means for the field:** consumer-EEG emotion benchmarks with one fixed stimulus per label can't separate emotion from stimulus. A cross-stimulus split should be the minimum standard.
+
+Limits: one dataset; four games, so each cross-game test has one game per class; brain-only features only (the face-inclusive decoders were not re-tested here); no permutation test on the cross-game numbers (they sit at chance, so the claim is a null).
+
 ## 4. Models (`train.py`, `research/benchmark.py` → `results/muse_mental/`)
 
 | Bird Muse, arousal, cleaned | Within-subject (held-out recording) | LOSO |

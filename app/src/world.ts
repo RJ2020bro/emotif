@@ -359,6 +359,7 @@ const MAP_SPAN = 320;     // world units across the chart
 export type RealmName = "calm" | "stress" | "anxiety" | "anger" | "low_mood" | "drowsy";
 type Realm = { title: string; line: string; culture: Culture; sky: string; hor: string; tint: [number, number, number]; sat: number; bright: number;
   fog: number; cloud: number; storm: number; foam: number; water: string; night: number; weather: WType };
+const SAIL_COLOR: Record<RealmName, string> = { calm: "#f3ead6", stress: "#9aa6b0", anxiety: "#c9cdd0", anger: "#a8342a", low_mood: "#8a8580", drowsy: "#4a4f86" };
 const REALM_LABEL: Record<RealmName, string> = { calm: "Calm", stress: "Stress", anxiety: "Anxiety", anger: "Anger", low_mood: "Low mood", drowsy: "Drowsy" };
 type Stage = { realm: RealmName; title: string; culture: Culture; ref: string; start: number; phase: "storm" | "gate";
   gate: THREE.Group | null; gx: number; gz: number; gateAt: number; breathe: boolean; breathed: boolean };
@@ -551,6 +552,10 @@ export class World {
   // voyage: in sea worlds the explorer is a spirit ship whose lantern is the glowing orb; it sails to landmarks
   private ship!: THREE.Group;
   private sail!: THREE.Mesh;
+  private shipParts: Record<string, THREE.Object3D> = {};
+  private sailBands!: THREE.Group;
+  private hullMat!: THREE.MeshLambertMaterial;
+  private reef = 1;
   private shipMode = false;
   private hemi!: THREE.HemisphereLight;
   private sunLight!: THREE.DirectionalLight;
@@ -608,7 +613,9 @@ export class World {
     } catch {
       return false;
     }
-    this.maxPR = Math.min(window.devicePixelRatio || 1, 1.25);   // beyond this the cost grows faster than the gain
+    // with multisampling (4 samples a pixel) native resolution is already smooth; supersampling on top of it cost
+    // ~1.6x the pixels for little gain. Without multisampling (high-DPI screens) allow a little more.
+    this.maxPR = this.renderer.getContext().getContextAttributes()?.antialias ? 1 : Math.min(window.devicePixelRatio || 1, 1.25);
     this.pr = Math.min(this.maxPR, 1);         // start modest; adapt() raises it when frames are fast
     this.renderer.setPixelRatio(this.pr);
     this.startWorker();
@@ -917,9 +924,100 @@ export class World {
     bow.rotation.z = -Math.PI / 2 - 0.35;
     bow.position.set(3.6, 0.55, 0);
     g.add(hull, deck, mast, spar, this.sail, bow);
+    // parts that morph in with the tradition of the sea (scaled from 0 to 1 when it changes)
+    const dark = new THREE.MeshLambertMaterial({ color: 0x3a2a1e }), paint = new THREE.MeshLambertMaterial({ color: 0xf1ede4 }), ink = new THREE.MeshBasicMaterial({ color: 0x111111 });
+    const dragon = new THREE.Group();                                         // Norse: a carved dragon head on a high stem
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.16, 1.5, 7), dark);
+    neck.rotation.z = -0.5; neck.position.set(3.55, 1.1, 0);
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.75, 6), dark);
+    head.rotation.z = -Math.PI / 2; head.position.set(4.15, 1.75, 0);
+    dragon.add(neck, head);
+    const outrigger = new THREE.Group();                                     // Polynesian: a float on two booms
+    const ama = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 4.2, 8), wood);
+    ama.rotation.z = Math.PI / 2; ama.position.set(0.3, -0.25, 2.6);
+    outrigger.add(ama);
+    for (const x of [-0.9, 1.5]) { const boom = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 2.7), wood); boom.position.set(x, 0.2, 1.35); outrigger.add(boom); }
+    // a strip that follows the sail's curve at height y (sail space, before its quarter turn), lifted off it by `off`
+    const strip = (y: number, h: number, off: number, mat: THREE.Material) => {
+      const g2 = new THREE.PlaneGeometry(2.9, h, 10, 1), q = g2.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < q.count; i++) { const u = q.getX(i) / 1.45, v = (q.getY(i) + y) / 1.25; q.setY(i, q.getY(i) + y); q.setZ(i, 0.55 * (1 - u * u) * (1 - 0.5 * v * v) + off); }
+      g2.computeVertexNormals(); g2.rotateY(Math.PI / 2);
+      return new THREE.Mesh(g2, mat);
+    };
+    const battens = new THREE.Group();                                       // Chinese and Japanese junk rig: battened sail
+    const battenMat = new THREE.MeshLambertMaterial({ color: 0x3a2a1e, side: THREE.DoubleSide });
+    for (let k = 0; k < 5; k++) { battens.add(strip(-1.0 + k * 0.5, 0.07, 0.03, battenMat), strip(-1.0 + k * 0.5, 0.07, -0.03, battenMat)); }
+    this.sail.add(battens);
+    const oculus = new THREE.Group();                                        // Greek: painted eyes on the bow
+    for (const z of [-0.98, 0.98]) {
+      const w = new THREE.Mesh(new THREE.CircleGeometry(0.2, 12), paint), p = new THREE.Mesh(new THREE.CircleGeometry(0.09, 10), ink);
+      w.position.set(2.75, -0.05, z * 0.93); p.position.set(2.75, -0.05, z * 0.95);
+      const face = z > 0 ? 0 : Math.PI; w.rotation.y = face; p.rotation.y = face;
+      oculus.add(w, p);
+    }
+    const stern = new THREE.Group();                                         // Egyptian: papyrus-bundle stern curling inboard
+    for (let k = 0; k < 6; k++) { const a = k / 5; const seg = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.42, 6), wood); seg.position.set(-2.7 - 0.25 * Math.sin(a * 2.2), 0.4 + a * 1.6, 0); seg.rotation.z = 0.4 + a * 1.6; stern.add(seg); }
+    this.shipParts = { norse: dragon, polynesian: outrigger, junk: battens, greek: oculus, egyptian: stern };
+    for (const part of Object.values(this.shipParts)) { part.scale.setScalar(0.001); part.visible = false; if (part !== battens) g.add(part); }
+    this.sailBands = new THREE.Group();                                      // one gold band per stage cleared, sewn on both faces
+    const gold = new THREE.MeshBasicMaterial({ color: 0xffcf6b, side: THREE.DoubleSide });
+    for (let k = 0; k < 5; k++) {
+      const band = new THREE.Group();
+      band.add(strip(0.95 - k * 0.2, 0.09, 0.02, gold), strip(0.95 - k * 0.2, 0.09, -0.02, gold));
+      band.visible = false; this.sailBands.add(band);
+    }
+    this.sail.add(this.sailBands);
+    this.hullMat = wood;
     g.visible = false;
     this.ship = g;
     this.scene.add(g);
+  }
+
+  // ---------------------------------------------------------------- the ship reflects you
+  /** Sail colour follows the state; in a stage the sail is reefed and unfurls as calm builds (the ship itself shows
+   * the regulation); it billows with speed; a gold band is sewn on for each stage cleared; and the rig takes the
+   * form of the tradition whose sea it sails (dragon prow, outrigger, junk battens, painted eyes, papyrus stern). */
+  private updateShipLook(dt: number) {
+    const k = 1 - Math.exp(-dt * 1.5);
+    const name = this.realmName;
+    const S = this.stage;
+    const reefT = S && S.phase === "storm" ? 0.42 + 0.58 * this.calmMeter : name === "drowsy" ? 0.75 : 1;
+    this.reef += (reefT - this.reef) * k;
+    const billow = clamp(0.35 + this.shipSpeed / 8, 0.35, 1.25);
+    this.sail.scale.set(billow, this.reef, 1);
+    this.sail.position.y = MAST - 0.6 - 1.25 * this.reef;
+    const sailC = this.tmpC.set(SAIL_COLOR[name ?? "calm"]);
+    const sm = this.sail.material as THREE.MeshLambertMaterial;
+    sm.color.lerp(sailC, k);
+    this.hullMat.color.lerp(this.tmpC2.set(this.myth?.culture === "inuit" ? 0xb79a72 : name === "low_mood" ? 0x5e4a38 : 0x7a5434), k);
+    const cul = this.myth?.culture ?? null;
+    const want: Record<string, boolean> = { norse: cul === "norse", polynesian: cul === "polynesian", junk: cul === "chinese" || cul === "japanese",
+      greek: cul === "greek", egyptian: cul === "egyptian" };
+    for (const [key, part] of Object.entries(this.shipParts)) {
+      const target = want[key] ? 1 : 0, sc = part.scale.x + (target - part.scale.x) * k;
+      part.scale.setScalar(Math.max(0.001, sc));
+      part.visible = sc > 0.01;
+    }
+    this.sailBands.children.forEach((b, i) => { b.visible = i < this.stages.length; });
+    // the lantern swells with the breathing pace
+    const hb = this.carried ? 9 + Math.sin(this.time * 5) * 0.8 : 5 + 2.5 * this.paceK * this.breathPhase;
+    this.halo.scale.setScalar(hb);
+  }
+  private shipSpeed = 0;
+  private tmpC2 = new THREE.Color();
+  /** Breathing pace, 0 (out) .. 1 (in), one breath per 10 s: 4 s in, 6 s out. paceK is how strongly the sea shows it. */
+  breathPhase = 0;
+  /** A HUD dot that grows and shrinks with the pace (set by the app). */
+  breathEl: HTMLElement | null = null;
+  private paceK = 0;
+  private breathT = 0;
+  private updateBreath(dt: number) {
+    const want = this.stage?.phase === "storm" ? (this.stage.breathe ? 1 : 0.55) : 0;
+    this.paceK += (want - this.paceK) * Math.min(1, dt * 0.8);
+    this.breathT = (this.breathT + dt) % 10;
+    const u = this.breathT;
+    this.breathPhase = u < 4 ? Math.sin((Math.PI / 2) * (u / 4)) ** 2 : Math.cos((Math.PI / 2) * ((u - 4) / 6)) ** 2;
+    if (this.breathEl && !this.breathEl.hidden) this.breathEl.style.transform = `scale(${(0.55 + 0.75 * this.breathPhase).toFixed(3)})`;
   }
 
   /** The tradition new waters take on: the current realm's (Greek on the open sea). */
@@ -989,17 +1087,17 @@ export class World {
     this.toast.textContent = "";
     const a = document.createElement("div");
     a.textContent = kicker;
-    a.style.cssText = "font:600 11px system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#ffd58a";
+    a.style.cssText = "font:600 10px system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#ffd58a";
     const b = document.createElement("div");
     b.textContent = name;
-    b.style.cssText = "font:600 20px Georgia,'Times New Roman',serif;margin-top:2px";
+    b.style.cssText = "font:600 16px Georgia,'Times New Roman',serif;margin-top:1px";
     const c = document.createElement("div");
     c.textContent = sub;
-    c.style.cssText = "font:12px system-ui,sans-serif;opacity:.85;margin-top:2px";
+    c.style.cssText = "font:11px system-ui,sans-serif;opacity:.8;margin-top:1px;max-width:320px";
     this.toast.append(a, b, c);
     this.toast.style.opacity = "1";
     this.toast.style.transform = "translate(-50%, 0)";
-    this.toastTimer = 3.5;
+    this.toastTimer = 3;
   }
 
   /** Seabirds circle the explorer: a flock when the state is pleasant, a few when it is not, almost none at night. */
@@ -1183,7 +1281,7 @@ export class World {
   }
   private arrived: { key: string; cx: number; cz: number; lod: number; g: ChunkGeometry }[] = [];
   private placeArrived() {
-    for (let n = 0; n < 2 && this.arrived.length; n++) {
+    for (let n = 0; n < 1 && this.arrived.length; n++) {   // one GPU upload a frame: no hitches while sailing
       const m = this.arrived.shift()!, have = this.chunks.get(m.key);
       if (this.pending.get(m.key) === m.lod) this.pending.delete(m.key);
       if (have && have.lod <= m.lod) { n--; continue; }
@@ -1239,6 +1337,7 @@ export class World {
     }
     const alt = this.shipMode ? T.waterY + MAST : T.surface(this.pos.x, this.pos.z) + 3.5 + 2.5 * va * m;
     this.pos.y += (alt - this.pos.y) * Math.min(1, dt * 2);
+    this.shipSpeed = speed / Math.max(motion, 1e-3);
   }
 
   /** The ship's pilot. Every 0.15 s it scores headings within ±100° of the bow: open water along the heading
@@ -1340,7 +1439,7 @@ export class World {
     U.uTint.value.set((1 + 0.06 * warm) * (1 - 0.1 * cool), (1) * (1 - 0.04 * cool), (1 - 0.1 * warm) * (1 + 0.08 * cool));
     U.uFogDensity.value = (1.15 / (this.radius * CHUNK)) * (1 + 0.9 * m * neg) * (spec.style === "natural" ? 0.5 : 1) * (this.shipMode ? 0.7 : 1);   // clear sea air
     U.uSway.value = (0.25 + 1.6 * ar * m) * motion;
-    U.uWave.value = 0.3 + 0.9 * ar + 0.5 * U.uFoam.value;
+    U.uWave.value = (0.3 + 0.9 * ar + 0.5 * U.uFoam.value) * (1 + 0.45 * this.paceK * (this.breathPhase - 0.5));
     // sky: cloud cover follows unpleasantness, storms need unpleasant + aroused; clouds move with arousal
     U.uCloud.value = clamp(0.22 + 0.55 * m * neg + 0.12 * m * ar * neg, 0, 0.95);
     U.uStorm.value = clamp(m * neg * ar * 1.6, 0, 1);
@@ -1424,13 +1523,15 @@ export class World {
     this.orb.position.copy(this.pos);
     if (this.shipMode) {   // the ship rides the waves; the orb is its masthead lantern
       const w = U.uWave.value * motion, t = this.time;
-      const roll = Math.sin(t * 1.1) * 0.05 * w, pitch = Math.sin(t * 0.8 + 1) * 0.04 * w, bob = Math.sin(t * 1.3) * 0.12 * w;
+      // in a stage the sea breathes: a slow swell at 6 breaths a minute (4 s up, 6 s down) to breathe along with
+      const pace = this.paceK * (this.breathPhase - 0.5);
+      const roll = Math.sin(t * 1.1) * 0.05 * w, pitch = Math.sin(t * 0.8 + 1) * 0.04 * w, bob = Math.sin(t * 1.3) * 0.12 * w + pace * 0.9;
       this.ship.position.set(this.pos.x, this.terrain.waterY + bob, this.pos.z);
       this.ship.rotation.set(roll, -this.heading, pitch, "YXZ");
       this.ship.updateMatrixWorld();
       this.orb.position.set(0.3, MAST + 0.35, 0).applyMatrix4(this.ship.matrixWorld);
       this.orb.scale.setScalar(0.55);
-      (this.sail.material as THREE.MeshLambertMaterial).color.set("#f3ead6").lerp(U.uAccent.value, 0.18);
+      this.updateShipLook(dt);
     } else {
       this.orb.scale.setScalar(1);
       this.orb.position.y += Math.sin(this.time * 1.4) * 0.25;
@@ -1445,6 +1546,7 @@ export class World {
 
     this.updateWeather(dt, motion, v, a);
     this.updateProps(dt, motion);
+    this.updateBreath(dt);
   }
 
   private updateWeather(dt: number, motion: number, v: number, a: number) {
@@ -1524,12 +1626,16 @@ export class World {
   private stage: Stage | null = null;
   private havenUntil = 0;
   private stageArm = 0;
+  /** Adaptive difficulty (shaping, as in clinical neurofeedback): the calm evidence a stage needs rises after a quick
+   * clear without the breathing guide and eases after a slow one, so training stays at the edge of what you can do. */
+  private calmBar = 0.35;
+  get calmLevel(): number { return Math.round((this.calmBar - 0.25) / 0.05) + 1; }
   private gateMats: THREE.Material[] = [];
   /** Cleared stages: seconds from entering to sailing out, and whether the breathing guide was shown. */
   stages: { realm: RealmName; title: string; seconds: number; breath: boolean; t: number }[] = [];
-  get stageInfo(): { title: string; ref: string; realm: RealmName; phase: "storm" | "gate"; progress: number; breathe: boolean; seconds: number } | null {
+  get stageInfo(): { title: string; ref: string; realm: RealmName; phase: "storm" | "gate"; progress: number; breathe: boolean; seconds: number; level: number } | null {
     const S = this.stage;
-    return S ? { title: S.title, ref: S.ref, realm: S.realm, phase: S.phase, progress: this.calmMeter, breathe: S.breathe && S.phase === "storm", seconds: this.time - S.start } : null;
+    return S ? { title: S.title, ref: S.ref, realm: S.realm, phase: S.phase, progress: this.calmMeter, breathe: S.breathe && S.phase === "storm", seconds: this.time - S.start, level: this.calmLevel } : null;
   }
 
   // ---------------------------------------------------------------- the brain helm and the lantern
@@ -1684,8 +1790,6 @@ export class World {
         this.onInteract?.("place", { x: f.L.x, z: f.L.z, t: this.time, placed: this.lit.size });
       }
     }
-    const tgt = this.carried ? this.halo : null;   // a kindled lantern glows brighter at the masthead
-    this.halo.scale.setScalar(tgt ? 9 + Math.sin(this.time * 5) * 0.8 : 5);
     // regulation: an unpleasant realm is a stage the decoder can't leave; sustained calm fills the meter
     const neg = this.realmName === "stress" || this.realmName === "anxiety" || this.realmName === "anger" || this.realmName === "low_mood";
     if (this.stage && (!play || !this.gameOn)) this.endStage(false);
@@ -1704,7 +1808,7 @@ export class World {
     if (S && S.phase === "storm") {
       // calm evidence: the personal-state model's P(calm) when one is decoding, else the affect estimate
       const calmness = this.statesLive && this.calmP !== null ? this.calmP : clamp(0.5 + 0.6 * this.cur.v - 0.5 * Math.max(0, this.cur.a), 0, 1);
-      this.calmMeter = clamp(this.calmMeter + dt * 0.09 * (calmness - 0.35), 0, 1);
+      this.calmMeter = clamp(this.calmMeter + dt * 0.09 * (calmness - this.calmBar), 0, 1);
       if (cmd === "relax" && edge && this.relaxCool === 0) {   // relaxing (alpha up) helps at once
         this.calmMeter = Math.min(1, this.calmMeter + 0.12); this.relaxCool = 3;
         this.onInteract?.("calm", { x: P.x, z: P.z, t: this.time, placed: Math.round(this.calmMeter * 100) });
@@ -1771,6 +1875,8 @@ export class World {
     if (!cleared) { this.calmMeter = 0; return; }
     const P = this.pos, secs = Math.round(this.time - S.start);
     this.stages.push({ realm: S.realm, title: S.title, seconds: secs, breath: S.breathed, t: this.time });
+    if (secs < 40 && !S.breathed) this.calmBar = Math.min(0.55, this.calmBar + 0.05);
+    else if (secs > 90 || S.breathed) this.calmBar = Math.max(0.25, this.calmBar - 0.05);
     this.recoveries.push({ realm: S.realm, seconds: secs, t: this.time });
     this.calmMeter = 0;
     const near = this.terrain.landmarksNear(P.x, P.z, 160).filter(L => !this.lit.has(L.key))
@@ -1805,7 +1911,7 @@ export class World {
     for (const h of this.hazards) this.scene.remove(h.g);
     this.hazards = []; this.dodges = 0; this.hits = 0; this.recoveries = []; this.regFrom = null; this.calmMeter = 0;
     if (this.stage) this.endStage(false);
-    this.stages = []; this.havenUntil = 0; this.flight = null; this.helmUntil = 0; this.sailUntil = 0;
+    this.stages = []; this.havenUntil = 0; this.calmBar = 0.35; this.flight = null; this.helmUntil = 0; this.sailUntil = 0;
     if (this.spark) this.spark.visible = false;
   }
 
@@ -2092,7 +2198,7 @@ export class World {
       m.className = "world-map";
       m.setAttribute("role", "img");
       m.setAttribute("aria-label", "Chart: the ship, nearby landmarks (gold when their beacon is lit) and the course to the next one");
-      m.style.cssText = "position:absolute;right:12px;top:56px;width:112px;height:112px;opacity:.92;border-radius:50%;z-index:2;pointer-events:none;box-shadow:0 6px 20px rgba(0,0,0,.35)";
+      m.style.cssText = "position:absolute;right:12px;top:52px;width:96px;height:96px;border-radius:50%;z-index:2;pointer-events:none;box-shadow:0 6px 20px rgba(0,0,0,.35)";
       this.mapCanvas = m;
     }
     if (getComputedStyle(host).position === "static") host.style.position = "relative";
@@ -2158,9 +2264,10 @@ export class World {
 
   private adapt(dt: number) {
     this.frameEma += (dt - this.frameEma) * 0.1;
-    // aim for 40+ fps: lower the resolution quickly when slow, draw less world if that is not enough, raise slowly
-    if (this.frameEma > 1 / 40) { this.slowFor += dt; this.fastFor = 0; }
-    else if (this.frameEma < 1 / 55) { this.fastFor += dt; this.slowFor = 0; }
+    // aim for a steady 60 fps (below ~50 a moving camera looks choppy): lower the resolution quickly when slow, draw
+    // less world if that is not enough, raise slowly
+    if (this.frameEma > 1 / 50) { this.slowFor += dt; this.fastFor = 0; }
+    else if (this.frameEma < 1 / 58) { this.fastFor += dt; this.slowFor = 0; }
     else { this.slowFor = 0; this.fastFor = 0; }
     let next = this.pr;
     if (this.slowFor > 1.5 && this.pr <= 0.6 && this.radius > 2) { this.radius = 2; this.slowFor = 0; }

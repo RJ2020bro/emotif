@@ -193,6 +193,13 @@ class App {
         this.announcer?.say(`mind:${type}`, said[type] ?? "", 2);
       };
       ($("worldExplore") as HTMLInputElement).checked = this.world.explore;
+      this.world.breathEl = $("breathDot");
+      // overlays fade when the pointer rests, so the world is what you see
+      const vp = $("liveViewport");
+      let idle = 0;
+      const wake = () => { document.body.classList.remove("ui-idle"); clearTimeout(idle); idle = window.setTimeout(() => document.body.classList.add("ui-idle"), 3000); };
+      for (const ev of ["pointermove", "pointerdown", "keydown", "focusin"]) vp.addEventListener(ev, wake);
+      wake();
       this.paintWorldStatus();
     }
     this.runner = new ProtocolRunner(document.body, {
@@ -370,14 +377,13 @@ class App {
           h("div", { class: "mind-hud", id: "mindHud", hidden: true, role: "status" },
             h("span", { class: "mind-label", id: "mindLabel" }, "Relax"),
             h("div", { class: "mind-bar", title: "Your focus level. Cross a marker and hold for a second to act." }, h("i", { id: "mindNeg" }), h("i", { id: "mindPos" }), h("b", { class: "tick neg" }), h("b", { class: "tick pos" })),
+            h("span", { class: "stage-name", id: "stageName", hidden: true }, ""),
+            h("div", { class: "stage-meter", id: "stageMeter", hidden: true, title: "Calm held: the storm lets the ship go when this fills" }, h("i", { id: "stageFill" })),
+            h("i", { class: "breath-dot", id: "breathDot", hidden: true, "aria-hidden": "true" }),
             h("span", { class: "mind-hint", id: "mindHint" }, "Focus or relax to sail"),
             h("div", { class: "helm", id: "helm", hidden: true, "aria-label": "Brain helm: focus when your course is highlighted" },
               h("span", { "data-o": "port" }, "◀ Port"), h("span", { "data-o": "ahead" }, "▲ Full sail"), h("span", { "data-o": "starboard" }, "Starboard ▶"))),
-          h("div", { class: "breath", id: "breathCue", hidden: true, "aria-label": "Breathe in for 4 seconds, out for 6" },
-            h("i", {}), h("b", { class: "in" }, "Breathe in"), h("b", { class: "out" }, "Breathe out")),
-          h("div", { class: "stage-card", id: "stageCard", hidden: true },
-            h("span", { class: "k", id: "stageKick" }, ""), h("b", { id: "stageTitle" }, ""), h("small", { id: "stageRef" }, ""),
-            h("div", { class: "stage-meter" }, h("i", { id: "stageFill" }))),
+
           h("div", { class: "stage-tools" },
             h("button", { class: "btn small", onclick: () => { this.world.focusArm(false); this.world.resumeAutoRotate(); } }, "Recentre"),
             h("button", { class: "btn small", id: "sideBtn", "aria-pressed": "false", onclick: () => this.setSidePanel(!document.body.classList.contains("side-open")) }, "Mood panel")),
@@ -1222,10 +1228,11 @@ class App {
         $("mindLabel").textContent = st.held ? "Face activity · holding" : st.command === "focus" ? "Focus" : st.command === "relax" ? "Relax" : "Steady";
         this.world.gameOn = !this.runner.running;   // no game prompts during a study protocol
         const W = this.world, rocks = W.aiming, S = W.stageInfo, lan = W.lantern, helm = W.helm;
-        hud.classList.toggle("task", rocks || !!S || !!lan);
+        hud.classList.toggle("task", rocks || !!lan);
+        hud.classList.toggle("in-stage", !!S && !rocks);
         $("mindHint").textContent = rocks ? "Rocks ahead · focus to steer clear"
-          : S?.phase === "gate" ? "The way is open · sailing through the gate"
-          : S ? `Calm your mind to leave · ${Math.round(S.progress * 100)} %`
+          : S?.phase === "gate" ? "The way is open"
+          : S ? (S.breathe ? "Breathe with the swell" : "Settle to leave")
           : lan?.step === "kindle" ? `${lan.name} · focus to light the lantern`
           : lan?.step === "send" ? `Relax to send the flame to ${lan.name}`
           : W.sailTrim === "full" ? "Full sail" : W.sailTrim === "short" ? "Sail shortened"
@@ -1234,13 +1241,11 @@ class App {
         const hl = $("helm");
         hl.hidden = !helm || !!S;
         if (helm) hl.querySelectorAll<HTMLElement>("span").forEach(x => x.classList.toggle("on", x.dataset.o === helm));
-        $("breathCue").hidden = !S?.breathe;
-        const sc2 = $("stageCard");
-        sc2.hidden = !S;
+        $("stageName").hidden = $("stageMeter").hidden = !S || rocks;
+        $("breathDot").hidden = !S || S.phase !== "storm" || rocks;
         if (S) {
-          $("stageKick").textContent = S.phase === "gate" ? "Gate open" : `Stage · ${STATE_LABEL[S.realm as keyof typeof STATE_LABEL] ?? S.realm}`;
-          $("stageTitle").textContent = S.title;
-          $("stageRef").textContent = S.ref;
+          $("stageName").textContent = S.title;
+          $("stageName").title = `${STATE_LABEL[S.realm as keyof typeof STATE_LABEL] ?? S.realm} · ${S.ref} · level ${S.level}`;
           $("stageFill").style.width = `${Math.round(S.progress * 100)}%`;
         }
       }
@@ -1253,7 +1258,7 @@ class App {
     else { sc.textContent = "Reading mood"; sc.className = "pill ok"; }
     this.paintCleaning(ev);
     const ro = document.querySelector<HTMLElement>("#liveViewport ~ .readout");
-    if (ro) ro.hidden = !ev.calibrated || !!this.world.stageInfo;   // the stage card takes its place
+    if (ro) ro.hidden = !ev.calibrated;
     const q = $("stQuality"), pct = Math.round(ev.quality * 100);
     q.className = `pill ${ev.quality > 0.8 ? "ok" : ev.quality > 0.5 ? "warn" : "bad"}`;
     q.querySelectorAll(".qbar i").forEach((b, i) => b.classList.toggle("on", ev.quality > i / 4));
@@ -1949,7 +1954,8 @@ class App {
   findings(): HTMLElement {
     const F: [string, string, string, string][] = [
       ["The face fools standard decoders", "0.69 = 0.69", "Blinks and jaw muscle alone matched the full EEG (Goncharova 2003).", "Muse, 4 people · 3"],
-      ["A real brain signal survives", "p < 0.01", "Face removed, still above chance on 28 new people. Face share 29–52 % → 6–9 %.", "GAMEEMO · 3b–3c"],
+      ["Brain-only cuts the face", "52 % → 6–9 %", "Face share of the decoder's output, still above chance on 28 new people (same games).", "GAMEEMO · 3b–3c"],
+      ["But decoders learn the game, not the emotion", "0.79 → 0.48", "Every model, linear or deep, falls to chance on games it wasn't trained on (Li 2021).", "GAMEEMO, cross-game AUC · 3g"],
       ["It found a known pattern itself", "frontal alpha", "Lower left-frontal alpha for pleasant states, unprompted (Davidson 1992).", "3c"],
       ["Stress on the 5-sensor Insight", "13 of 17", "Higher in horror than calm music, p = 0.002, dz 0.91.", "Insight, 17 people · 3d"],
       ["High published scores are leakage", "0.75 ≈ 0.76", "Random splits score the same with scrambled labels (Saeb 2017).", "3e"],
@@ -1964,7 +1970,8 @@ class App {
       "Goncharova II, McFarland DJ, Vaughan TM, Wolpaw JR (2003). EMG contamination of EEG: spectral and topographical characteristics. Clin Neurophysiol 114.",
       "Mullen TR et al. (2015). Real-time neuroimaging and cognitive monitoring using wearable dry EEG. IEEE Trans Biomed Eng 62.",
       "Saeb S, Lonini L, Jayaraman A, Mohr DC, Kording KP (2017). The need to approximate the use-case in clinical machine learning. GigaScience 6.",
-      "Thibault RT, Lifshitz M, Raz A (2016). The self-regulating brain and neurofeedback. Brain 139.",
+      "Li R, Johansen JS, Ahmed H, Ilyevsky TV, Wilbur RB, Bharadwaj HM, Siskind JM (2021). The perils and pitfalls of block design for EEG classification experiments. IEEE Trans Pattern Anal Mach Intell 43.",
+      "Thibault RT, Lifshitz M, Raz A (2016). The self-regulating brain and neurofeedback: experimental science and clinical promise. Cortex 74.",
       "Varoquaux G (2018). Cross-validation failure: small sample sizes lead to large error bars. NeuroImage 180.",
       "Zhang H et al. (2021). EEGdenoiseNet: a benchmark dataset for deep learning solutions of EEG denoising. J Neural Eng 18.",
     ];
