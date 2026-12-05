@@ -429,22 +429,55 @@ def check_mind_control(page):
     page.evaluate("window.emotif.mind.update = () => ({ level: 0, command: null, holdFor: 0, held: false })")
     # a tense state: the pilot won't see the rocks in time by itself (a calm one would steer round them)
     page.evaluate("(() => { const w = window.emotif.world; w.setMoodHold = setInterval(() => { w.target = { v: -0.5, a: 0.5 }; w.cur = { v: -0.5, a: 0.5 }; }, 50); })()")
+    wait(page, "window.emotif.engine.calibrated && window.emotif.world.landRisen", 120, "land risen after the baseline")
     wait(page, "window.emotif.world.sailing && (window.emotif.world.aiming || window.emotif.world.spawnHazard(40))", 60, "rocks placed on the course")
     wait(page, "window.emotif.world.aiming", 30, "rocks ahead")
     wait(page, "document.getElementById('mindHint').textContent.includes('steer clear')", 10, "prompt to steer clear")
     page.evaluate("window.emotif.mind.update = () => ({ level: 1.2, command: 'focus', holdFor: 2, held: false })")
     wait(page, "window.emotif.world.dodges >= 1", 20, "focus steers clear of the rocks")
     assert page.inner_text("#mindLabel") == "Focus"
-    # an unpleasant realm to calm: hold the realm at stress (the decoded state is not what is under test here)
-    page.evaluate("""(() => { const w = window.emotif.world; w.updateRealm = () => {}; w.realmName = 'stress'; w.realmW = 1; })()""")
-    wait(page, "window.emotif.world.calmProgress !== null", 10, "calm meter in the stress realm")
+    # a regulation stage: the stress sea holds the ship until calm is sustained, then a gate opens and it sails out
+    # (no personal-state model here: the realm and the calm evidence come from the held affect)
+    page.evaluate("""(() => { const w = window.emotif.world; w.updateRealm = () => {}; w.realmName = 'stress'; w.myth = null; w.realmW = 1;
+      w.setBrainState = () => {}; w.statesLive = false; })()""")
+    wait(page, "window.emotif.world.stageInfo !== null && window.emotif.world.calmProgress !== null", 10, "a stage starts in the stress realm")
+    wait(page, "!document.getElementById('stageCard').hidden && document.getElementById('stageRef').textContent.includes('Odyssey')", 5, "stage card names the source")
     page.evaluate("window.emotif.mind.update = () => ({ level: -1.2, command: 'relax', holdFor: 2, held: false })")
     wait(page, "window.emotif.world.calmProgress >= 0.1", 20, "relaxing calms the sea")
+    page.evaluate("(() => { const w = window.emotif.world; clearInterval(w.setMoodHold); w.setMoodHold = setInterval(() => { w.target = { v: 0.6, a: -0.3 }; w.cur = { v: 0.6, a: -0.3 }; }, 50); })()")
+    wait(page, "window.emotif.world.stageInfo && window.emotif.world.stageInfo.phase === 'gate'", 60, "sustained calm opens the sea gate")
     time.sleep(1.5)
-    shot(page, "world_mind_control")
-    page.evaluate("(() => { const w = window.emotif.world; clearInterval(w.setMoodHold); delete w.updateRealm; delete window.emotif.mind.update; })()")
+    shot(page, "world_stage_gate")
+    wait(page, "window.emotif.world.stages.length >= 1", 60, "the ship sails through the gate")
+    st = page.evaluate("window.emotif.world.stages[0]")
+    assert st["title"] == "The Strait of Scylla" and st["seconds"] > 5, st
+    assert page.evaluate("window.emotif.world.realm.name") == "calm", "a calm haven follows the stage"
+    # brain-only lantern: focus near an unlit monument kindles it, relaxing sends the flame
+    page.evaluate("window.emotif.mind.update = () => ({ level: 0, command: null, holdFor: 0, held: false })")
+    page.evaluate("""(() => { const w = window.emotif.world; w.nextHazardAt = 1e9;
+      const L = w.terrain.landmarksNear(w.pos.x, w.pos.z, 900).filter(L => !w.lit.has(L.key))[0];
+      const p = w.terrain.spawnSea(L.x, L.z, 12); w.pos.x = p.x; w.pos.z = p.z; w.lanternTarget = L.key; })()""")
+    wait(page, "window.emotif.world.lantern && window.emotif.world.lantern.step === 'kindle'", 10, "an unlit monument in reach")
+    wait(page, "document.getElementById('mindHint').textContent.includes('light the lantern')", 5, "prompt to light the lantern")
+    lit0 = page.evaluate("window.emotif.world.placedCount")
+    page.evaluate("window.emotif.mind.update = () => ({ level: 1.2, command: 'focus', holdFor: 2, held: false })")
+    wait(page, "window.emotif.world.lantern && window.emotif.world.lantern.step === 'send'", 10, "focus kindles the lantern")
+    page.evaluate("window.emotif.mind.update = () => ({ level: -1.2, command: 'relax', holdFor: 2, held: false })")
+    wait(page, f"window.emotif.world.placedCount > {lit0}", 10, "relaxing sends the flame to the beacon")
+    # brain helm: focus takes the highlighted course
+    page.evaluate("window.emotif.mind.update = () => ({ level: 0, command: null, holdFor: 0, held: false })")
+    page.evaluate("(() => { const w = window.emotif.world; w.lit.has = () => true; })()")
+    wait(page, "window.emotif.world.helm === 'port'", 15, "helm selector sweeps to port")
+    assert not page.is_hidden("#helm")
+    h0 = page.evaluate("window.emotif.world.heading")
+    page.evaluate("window.emotif.mind.update = () => ({ level: 1.2, command: 'focus', holdFor: 2, held: false })")
+    wait(page, "window.emotif.world.helmUntil > window.emotif.world.time", 5, "focus takes the course")
+    time.sleep(3)
+    assert page.evaluate("window.emotif.world.heading") < h0 - 0.2, "the ship turns to port"
+    page.evaluate("(() => { const w = window.emotif.world; delete w.lit.has; })()")
+    page.evaluate("(() => { const w = window.emotif.world; clearInterval(w.setMoodHold); delete w.updateRealm; delete w.setBrainState; delete window.emotif.mind.update; })()")
     page.select_option("#worldStyle", "auto")
-    print("mind control OK: rocks dodged on focus, sea calmed on relax")
+    print("mind control OK: rocks dodged on focus, stage held until calm then gate cleared, lantern lit by focus/relax, helm turned by focus")
 
 
 def check_inner_world(page):

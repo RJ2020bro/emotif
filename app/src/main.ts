@@ -188,7 +188,9 @@ class App {
       this.world.interactive = store.get("worldMind", true);
       this.world.onInteract = (type, info) => {
         this.marker(`mind_${type}`, info);
-        this.announcer?.say(`mind:${type}`, type === "dodge" ? "Steered clear" : type === "hit" ? "Hit the rocks" : "Calmer", 2);
+        const said: Record<string, string> = { dodge: "Steered clear", hit: "Hit the rocks", calm: "Calmer", lift: "Lantern lit", place: "Beacon lit",
+          helm: "Course changed", sail: "Sail shortened", stage: "A storm holds the ship. Calm your mind to leave.", cleared: "Stage cleared" };
+        this.announcer?.say(`mind:${type}`, said[type] ?? "", 2);
       };
       ($("worldExplore") as HTMLInputElement).checked = this.world.explore;
       this.paintWorldStatus();
@@ -368,7 +370,14 @@ class App {
           h("div", { class: "mind-hud", id: "mindHud", hidden: true, role: "status" },
             h("span", { class: "mind-label", id: "mindLabel" }, "Relax"),
             h("div", { class: "mind-bar", title: "Your focus level. Cross a marker and hold for a second to act." }, h("i", { id: "mindNeg" }), h("i", { id: "mindPos" }), h("b", { class: "tick neg" }), h("b", { class: "tick pos" })),
-            h("span", { class: "mind-hint", id: "mindHint" }, "Focus to lift · relax to place")),
+            h("span", { class: "mind-hint", id: "mindHint" }, "Focus or relax to sail"),
+            h("div", { class: "helm", id: "helm", hidden: true, "aria-label": "Brain helm: focus when your course is highlighted" },
+              h("span", { "data-o": "port" }, "◀ Port"), h("span", { "data-o": "ahead" }, "▲ Full sail"), h("span", { "data-o": "starboard" }, "Starboard ▶"))),
+          h("div", { class: "breath", id: "breathCue", hidden: true, "aria-label": "Breathe in for 4 seconds, out for 6" },
+            h("i", {}), h("b", { class: "in" }, "Breathe in"), h("b", { class: "out" }, "Breathe out")),
+          h("div", { class: "stage-card", id: "stageCard", hidden: true },
+            h("span", { class: "k", id: "stageKick" }, ""), h("b", { id: "stageTitle" }, ""), h("small", { id: "stageRef" }, ""),
+            h("div", { class: "stage-meter" }, h("i", { id: "stageFill" }))),
           h("div", { class: "stage-tools" },
             h("button", { class: "btn small", onclick: () => { this.world.focusArm(false); this.world.resumeAutoRotate(); } }, "Recentre"),
             h("button", { class: "btn small", id: "sideBtn", "aria-pressed": "false", onclick: () => this.setSidePanel(!document.body.classList.contains("side-open")) }, "Mood panel")),
@@ -1212,11 +1221,28 @@ class App {
         $("mindNeg").style.width = `${Math.max(0, -L) * 50}%`;
         $("mindLabel").textContent = st.held ? "Face activity · holding" : st.command === "focus" ? "Focus" : st.command === "relax" ? "Relax" : "Steady";
         this.world.gameOn = !this.runner.running;   // no game prompts during a study protocol
-        const calm = this.world.calmProgress, rocks = this.world.aiming;
-        hud.classList.toggle("task", rocks || calm !== null);
+        const W = this.world, rocks = W.aiming, S = W.stageInfo, lan = W.lantern, helm = W.helm;
+        hud.classList.toggle("task", rocks || !!S || !!lan);
         $("mindHint").textContent = rocks ? "Rocks ahead · focus to steer clear"
-          : calm !== null ? `${this.world.realm.title} · relax to calm the sea · ${Math.round(calm * 100)} %`
-          : `Sailing${this.world.goalName ? ` to ${this.world.goalName}` : ""}`;
+          : S?.phase === "gate" ? "The way is open · sailing through the gate"
+          : S ? `Calm your mind to leave · ${Math.round(S.progress * 100)} %`
+          : lan?.step === "kindle" ? `${lan.name} · focus to light the lantern`
+          : lan?.step === "send" ? `Relax to send the flame to ${lan.name}`
+          : W.sailTrim === "full" ? "Full sail" : W.sailTrim === "short" ? "Sail shortened"
+          : helm ? "Focus when your course lights up · relax to slow"
+          : `Sailing${W.goalName ? ` to ${W.goalName}` : ""}`;
+        const hl = $("helm");
+        hl.hidden = !helm || !!S;
+        if (helm) hl.querySelectorAll<HTMLElement>("span").forEach(x => x.classList.toggle("on", x.dataset.o === helm));
+        $("breathCue").hidden = !S?.breathe;
+        const sc2 = $("stageCard");
+        sc2.hidden = !S;
+        if (S) {
+          $("stageKick").textContent = S.phase === "gate" ? "Gate open" : `Stage · ${STATE_LABEL[S.realm as keyof typeof STATE_LABEL] ?? S.realm}`;
+          $("stageTitle").textContent = S.title;
+          $("stageRef").textContent = S.ref;
+          $("stageFill").style.width = `${Math.round(S.progress * 100)}%`;
+        }
       }
     }
     if (this.checkinAcc && ev.bandPower && !ev.reject) this.checkinAcc.add(ev.bandPower, ev.masked);
@@ -1227,7 +1253,7 @@ class App {
     else { sc.textContent = "Reading mood"; sc.className = "pill ok"; }
     this.paintCleaning(ev);
     const ro = document.querySelector<HTMLElement>("#liveViewport ~ .readout");
-    if (ro) ro.hidden = !ev.calibrated;
+    if (ro) ro.hidden = !ev.calibrated || !!this.world.stageInfo;   // the stage card takes its place
     const q = $("stQuality"), pct = Math.round(ev.quality * 100);
     q.className = `pill ${ev.quality > 0.8 ? "ok" : ev.quality > 0.5 ? "warn" : "bad"}`;
     q.querySelectorAll(".qbar i").forEach((b, i) => b.classList.toggle("on", ev.quality > i / 4));
@@ -1270,7 +1296,7 @@ class App {
       $("statesText").hidden = !sts.length;
       $("statesText").textContent = sts.length ? "You: " + sts.sort((a, b) => b[1] - a[1]).map(([k, p]) => `${STATE_LABEL[k as keyof typeof STATE_LABEL] ?? k} ${Math.round(p * 100)} %`).join(" · ") : "";
       const top = sts.length ? sts.reduce((a, b) => (b[1] > a[1] ? b : a)) : null;
-      this.world.setBrainState(top && top[1] > 0.35 ? top[0] : null, !!top);
+      this.world.setBrainState(top && top[1] > 0.35 ? top[0] : null, !!top, o.states?.calm ?? null);
       if (top) {   // with a personal-state model the headline is the decoded state, and the chapter it has opened
         $("word").textContent = STATE_LABEL[top[0] as keyof typeof STATE_LABEL] ?? top[0];
         $("word").style.color = { calm: "#5fc2b0", stress: "#ef8a5c", anxiety: "#c3c9cf", anger: "#ff6a4a", low_mood: "#8fa6c4", drowsy: "#a9b4ff" }[top[0]] ?? "";
@@ -1972,7 +1998,7 @@ class App {
       stage("5", "Map onto scalp regions", "Differential entropy in 5 bands, z-scored to the baseline, pooled into 17 fixed scalp regions so any headset fits one model.", cov ? `${cov.observed.length} / 17 regions covered` : "—"),
       stage("6", "Read the mood (brain only)", "Face activity is measured every window and removed before decoding.",
         e.last ? `${isBrainOnly(e.model) ? "face removed · " : ""}${entry?.name ?? "markers"} · V ${fmtSigned(e.last.v)} A ${fmtSigned(e.last.a)}` : "waiting"),
-      stage("7", "Change the world", "The 3-D world mirrors, guides or (as a control) ignores the state; the robot arm can embody it.", `world: ${this.director.mode}`));
+      stage("7", "Change the world", "Each unpleasant state is a stage: the storm holds the ship until calm is sustained, then a gate opens. Focus and relax steer, set sail and carry the lantern.", `world: ${this.director.mode}`));
   }
 
   renderEvidence() {

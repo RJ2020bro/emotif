@@ -240,7 +240,7 @@ void main() {
       col += vec3(0.85) * crest * uFoam * 0.35 * (1.0 - fres);
     }      // whitecaps: stormy (aroused, unpleasant) seas
     col = mix(col, airColor(vWorld, uFogColor, uSunDir, uSunColor), airF(vWorld));
-    gl_FragColor = vec4(aces(grade(col) * 1.05), 0.94);
+    gl_FragColor = vec4(aces(grade(col) * 1.05), 1.0);
     #include <colorspace_fragment>
     return;
   }
@@ -359,6 +359,9 @@ const MAP_SPAN = 320;     // world units across the chart
 export type RealmName = "calm" | "stress" | "anxiety" | "anger" | "low_mood" | "drowsy";
 type Realm = { title: string; line: string; culture: Culture; sky: string; hor: string; tint: [number, number, number]; sat: number; bright: number;
   fog: number; cloud: number; storm: number; foam: number; water: string; night: number; weather: WType };
+const REALM_LABEL: Record<RealmName, string> = { calm: "Calm", stress: "Stress", anxiety: "Anxiety", anger: "Anger", low_mood: "Low mood", drowsy: "Drowsy" };
+type Stage = { realm: RealmName; title: string; culture: Culture; ref: string; start: number; phase: "storm" | "gate";
+  gate: THREE.Group | null; gx: number; gz: number; gateAt: number; breathe: boolean; breathed: boolean };
 export const REALMS: Record<RealmName, Realm> = {
   calm: { title: "Hawaiki", line: "Calm. Clear water and a steady wind.", culture: "polynesian", sky: "#76b2e6", hor: "#ffe0ad", tint: [1.05, 1, 0.92], sat: 1.12, bright: 1.05, fog: 0.8, cloud: 0.12, storm: 0, foam: 0, water: "#1fb5c0", night: 0, weather: "none" },   // calm is clear air
   stress: { title: "The Strait of Scylla", line: "Stress. Rough water between the rocks.", culture: "greek", sky: "#3b4552", hor: "#878d93", tint: [0.92, 0.96, 1.05], sat: 0.75, bright: 0.85, fog: 1.6, cloud: 0.92, storm: 0.85, foam: 1, water: "#3e4d57", night: 0, weather: "rain" },
@@ -369,37 +372,47 @@ export const REALMS: Record<RealmName, Realm> = {
 };
 /** Each state has several myths to sail into; one is drawn at random every time the state takes hold, so the
  * same feeling can open a different sea. The state sets the weather and light; the myth sets the islands. */
-export type Myth = { title: string; line: string; culture: Culture; sky?: string; hor?: string; water?: string };
+/** A sea of one tradition. `ref` names the text or tradition the place comes from (shown when the ship enters it). */
+export type Myth = { title: string; line: string; culture: Culture; ref: string; sky?: string; hor?: string; water?: string };
 export const MYTHS: Record<RealmName, Myth[]> = {
   calm: [
-    { title: "Hawaiki", line: "Calm. Clear water and a steady wind.", culture: "polynesian" },
-    { title: "Penglai", line: "Calm. The isle of the immortals rises from still water.", culture: "chinese", hor: "#fbe7c6" },
-    { title: "Tír na nÓg", line: "Calm. The land of youth, green and bright.", culture: "celtic", water: "#2aa7a0" },
+    { title: "Hawaiki", line: "Clear water and a steady wind.", culture: "polynesian", ref: "The ancestral homeland in Māori and wider Polynesian oral tradition" },
+    { title: "Penglai", line: "The isle of the immortals rises from still water.", culture: "chinese", hor: "#fbe7c6", ref: "Sima Qian, Shiji: the voyage of Xu Fu to the isles of the immortals" },
+    { title: "Tír na nÓg", line: "The land of youth, green and bright.", culture: "celtic", water: "#2aa7a0", ref: "Laoi Oisín i dTír na nÓg, Fenian Cycle (Mícheál Coimín, c. 1750)" },
+    { title: "Dilmun", line: "The pure land, where no one grows old.", culture: "mesopotamian", hor: "#ffe2b0", water: "#28b0b8", ref: "Enki and Ninhursag, a Sumerian poem of the early 2nd millennium BCE" },
+    { title: "Buyan", line: "The island in the sea, and the white stone.", culture: "slavic", water: "#2e9fa8", ref: "East Slavic charms and tales of the isle of Buyan and the Alatyr stone" },
   ],
   stress: [
-    { title: "The Strait of Scylla", line: "Stress. Rough water between the rocks.", culture: "greek" },
-    { title: "Rán's Net", line: "Stress. The sea goddess casts her net over the waves.", culture: "norse" },
-    { title: "Susanoo's Storm", line: "Stress. The storm god tears at the sky.", culture: "japanese" },
+    { title: "The Strait of Scylla", line: "Rough water between the rocks.", culture: "greek", ref: "Homer, Odyssey, Book 12" },
+    { title: "Rán's Net", line: "The sea goddess casts her net over the waves.", culture: "norse", ref: "Prose Edda, Skáldskaparmál: Rán catches drowning sailors in her net" },
+    { title: "Susanoo's Storm", line: "The storm god tears at the sky.", culture: "japanese", ref: "Kojiki (712 CE): Susanoo's rampage, before Amaterasu hides in the cave" },
+    { title: "The Clashing Rocks", line: "Two cliffs slam shut on the passage.", culture: "greek", ref: "Apollonius of Rhodes, Argonautica, Book 2: the Symplegades" },
+    { title: "Tiamat's Deep", line: "The salt sea of chaos churns.", culture: "mesopotamian", sky: "#3a4150", water: "#1f3d4a", ref: "Enūma Eliš, the Babylonian creation epic, Tablets I-IV" },
   ],
   anxiety: [
-    { title: "The Mists of Avalon", line: "Anxiety. Fog hides the way.", culture: "celtic" },
-    { title: "The Sea of the Umibōzu", line: "Anxiety. Something vast moves under the fog.", culture: "japanese", water: "#3f5660" },
-    { title: "The Edge of Erebus", line: "Anxiety. Darkness gathers at the world's edge.", culture: "greek", sky: "#6d7880" },
+    { title: "The Isle of Avalon", line: "Fog hides the way.", culture: "celtic", ref: "Geoffrey of Monmouth, Vita Merlini (c. 1150): the Isle of Apples" },
+    { title: "The Sea of the Umibōzu", line: "Something vast moves under the fog.", culture: "japanese", water: "#3f5660", ref: "Japanese yōkai lore recorded in the Edo period" },
+    { title: "The Edge of Erebus", line: "Darkness gathers at the world's edge.", culture: "greek", sky: "#6d7880", ref: "Hesiod, Theogony: Erebus and Night born from Chaos" },
+    { title: "The Qalupalik's Shore", line: "Something waits under the ice edge.", culture: "inuit", hor: "#9db3bb", water: "#2e4a52", ref: "Inuit oral tradition: the sea creature that takes children who stray to the floe edge" },
   ],
   anger: [
-    { title: "Muspelheim", line: "Anger. Fire on the water.", culture: "norse" },
-    { title: "Pele's Fire", line: "Anger. Lava meets the sea.", culture: "polynesian", hor: "#ff8a3d" },
-    { title: "The Burning of Lanka", line: "Anger. Hanuman's fire sweeps the city.", culture: "hindu", sky: "#6a2410" },
+    { title: "Muspelheim", line: "Fire on the water.", culture: "norse", ref: "Prose Edda, Gylfaginning: the realm of fire in the south" },
+    { title: "Pele's Fire", line: "Lava meets the sea.", culture: "polynesian", hor: "#ff8a3d", ref: "Hawaiian chants of Pele and her sister Hiʻiaka" },
+    { title: "The Burning of Lanka", line: "Hanuman's fire sweeps the city.", culture: "hindu", sky: "#6a2410", ref: "Vālmīki, Rāmāyaṇa, Sundara Kāṇḍa" },
+    { title: "Sedna's Storm", line: "The sea mother is angry and the hunt is gone.", culture: "inuit", sky: "#2a3340", hor: "#7a8fa0", water: "#24414e", ref: "Inuit oral tradition: Sedna is calmed when a shaman combs her hair" },
   ],
   low_mood: [
-    { title: "The Island of the Ka", line: "Low mood. Grey sky, still water.", culture: "egyptian" },
-    { title: "The Waters of Lethe", line: "Low mood. The river of forgetting runs grey.", culture: "greek" },
-    { title: "The Road to Mictlān", line: "Low mood. The long road through the land of the dead.", culture: "aztec", sky: "#4d4a58" },
+    { title: "The Island of the Ka", line: "Grey sky, still water.", culture: "egyptian", ref: "The Tale of the Shipwrecked Sailor, Middle Kingdom (Papyrus Hermitage 1115)" },
+    { title: "The Waters of Lethe", line: "The river of forgetting runs grey.", culture: "greek", ref: "Plato, Republic, Book 10: the Myth of Er" },
+    { title: "The Road to Mictlān", line: "The long road through the land of the dead.", culture: "aztec", sky: "#4d4a58", ref: "Florentine Codex, Book 3 (Bernardino de Sahagún, 16th century)" },
+    { title: "Kitezh", line: "Bells ring under the lake.", culture: "slavic", water: "#3b4c52", ref: "The legend of Kitezh and Lake Svetloyar, in the 18th-century Kitezh Chronicle" },
+    { title: "The Descent to Kur", line: "Seven gates, and the light grows thin.", culture: "mesopotamian", sky: "#3a3640", ref: "Inanna's Descent to the Netherworld, a Sumerian poem" },
   ],
   drowsy: [
-    { title: "Ryūgū-jō", line: "Drowsy. Night, and the sea goes quiet.", culture: "japanese" },
-    { title: "The Isle of Hypnos", line: "Drowsy. Poppies by the cave of the god of sleep.", culture: "greek" },
-    { title: "The Dream of Huaxu", line: "Drowsy. The Yellow Emperor's dream country.", culture: "chinese", sky: "#141a3a" },
+    { title: "Ryūgū-jō", line: "Night, and the sea goes quiet.", culture: "japanese", ref: "Urashima Tarō, first recorded in the Nihon Shoki (720 CE)" },
+    { title: "The Isle of Hypnos", line: "Poppies by the cave of the god of sleep.", culture: "greek", ref: "Homer, Iliad, Book 14; Hesiod, Theogony" },
+    { title: "The Dream of Huaxu", line: "The Yellow Emperor's dream country.", culture: "chinese", sky: "#141a3a", ref: "Liezi, chapter 2: the Yellow Emperor dreams of Huaxu" },
+    { title: "Utnapishtim's Island", line: "Stay awake seven nights, if you can.", culture: "mesopotamian", sky: "#1a1f3d", ref: "Epic of Gilgamesh, Tablet XI" },
   ],
 };
 
@@ -531,7 +544,7 @@ export class World {
   private mapJob: { cx: number; cz: number; row: number; img: ImageData } | null = null;
   private control: { command: "idle" | "focus" | "relax"; level: number } = { command: "idle", level: 0 };
   interactive = true;
-  onInteract: ((type: "dodge" | "hit" | "calm" | "lift" | "place", info: { x: number; z: number; t: number; placed: number }) => void) | null = null;
+  onInteract: ((type: "dodge" | "hit" | "calm" | "lift" | "place" | "helm" | "sail" | "stage" | "cleared", info: { x: number; z: number; t: number; placed: number }) => void) | null = null;
   get placedCount(): number { return this.lit.size; }
   get carrying(): boolean { return !!this.carried; }
   get aiming(): boolean { return !!this.hazardNow; }   // rocks ahead: focus to steer clear
@@ -1044,6 +1057,11 @@ export class World {
     this.U.uToon.value = st === "dream" ? 1 : 0;
     this.U.uNeon.value = st === "neon" ? 1 : 0;
     this.U.uNatural.value = st === "natural" ? 1 : 0;
+    // the natural sea is opaque and drawn before the land, so the sea floor under it is never shaded (most of the
+    // world in ship mode lies under water; at 94 % opacity it was shaded in full and then painted over)
+    const wm = this.water.material as THREE.ShaderMaterial;
+    if (wm.transparent !== (st !== "natural")) { wm.transparent = st !== "natural"; wm.needsUpdate = true; }
+    this.water.renderOrder = st === "natural" ? -0.5 : 0;
     this.U.uSnow.value = this.specV.terrain.height * 0.86;
     this.chunkMood.clear();
     this.applySky();
@@ -1072,7 +1090,8 @@ export class World {
   }
   get spec(): WorldSpec { return this.specV; }
   /** The person's dominant calibrated state (or null). It picks the weather and thickens haze or cloud. */
-  setBrainState(name: string | null, live = name !== null) { this.brainState = name; this.statesLive = live; }
+  setBrainState(name: string | null, live = name !== null, pCalm: number | null = null) { this.brainState = name; this.statesLive = live; this.calmP = pCalm; }
+  private calmP: number | null = null;   // personal-state model's probability of calm (feeds the calm meter when live)
   private statesLive = false;   // a personal-state model is decoding: the realm follows it alone
   get chunkCount(): number { return this.chunks.size; }
   get viewRadius(): number { return this.radius; }
@@ -1187,6 +1206,8 @@ export class World {
       // the wind follows the mood: a pleasant state fills the sails, an unpleasant one is a headwind
       speed = this.shipMode ? (3 + 3.4 * va * m + 1.4 * ar * m + 2 * (1 - m)) * motion : (4.5 + 2.5 * ar * m) * motion;
       if (this.slowT > 0) speed *= 0.25;                 // scraped the rocks
+      if (this.stage?.phase === "storm") speed *= 0.35 + 0.65 * this.calmMeter;   // the storm holds the ship until the mind settles
+      if (this.time < this.sailUntil) speed *= this.sailK;
       if (!this.goal) this.heading += (Math.sin(this.time * 0.13) * 0.5 + Math.sin(this.time * 0.051 + 1.3) * 0.5) * 0.25 * dt;
       if (!this.specV.terrain.islands) {         // keep to land: steer toward higher ground when the sea is ahead
         const ahead = (a: number) => T.surface(this.pos.x + Math.cos(a) * 14, this.pos.z + Math.sin(a) * 14);
@@ -1240,7 +1261,9 @@ export class World {
         return 48;
       };
       let want = this.heading;
-      if (this.goal) {
+      if (this.stage?.phase === "gate") want = Math.atan2(this.stage.gz - P.z, this.stage.gx - P.x);
+      else if (this.time < this.helmUntil) want = this.helmHeading;
+      else if (this.goal) {
         if (!this.goalPt || this.goalPtKey !== this.goal.key) {
           this.goalPt = T.spawnSea(this.goal.x, this.goal.z, 10); this.goalPtKey = this.goal.key;   // anchorage off the landmark
         }
@@ -1327,10 +1350,12 @@ export class World {
       U.uSat.value = mixv(U.uSat.value, R.sat);
       U.uBright.value *= mixv(1, R.bright);
       U.uFogDensity.value *= mixv(1, R.fog);
-      U.uCloud.value = mixv(U.uCloud.value, R.cloud);
-      U.uStorm.value = mixv(U.uStorm.value, R.storm);
+      const calmed = this.stage ? this.calmMeter : 0;   // regulating visibly calms the stage's sea
+      U.uFogDensity.value *= 1 - 0.45 * calmed * (R.fog > 1 ? 1 : 0);
+      U.uCloud.value = mixv(U.uCloud.value, R.cloud + (0.2 - R.cloud) * calmed);
+      U.uStorm.value = mixv(U.uStorm.value, R.storm * (1 - calmed));
       const f0 = U.uFoam.value;
-      U.uFoam.value = mixv(f0, R.foam);
+      U.uFoam.value = mixv(f0, R.foam * (1 - 0.85 * calmed));
       U.uWave.value += 0.5 * (U.uFoam.value - f0);
       U.uWater.value.lerp(new THREE.Color(this.myth?.water ?? R.water), 0.8 * rw);
       U.uNight.value = Math.max(U.uNight.value, R.night * rw);
@@ -1482,8 +1507,6 @@ export class World {
   private relaxCool = 0;
   private calmMeter = 0;
   private regFrom: RealmName | null = null;
-  private regStart = 0;
-  private regTitle = "";
   private rockGeo: THREE.BufferGeometry | null = null;
   private rockMat: THREE.Material | null = null;
   /** Rocks dodged and hit, and each recovery from an unpleasant realm (seconds from entering it to calm). */
@@ -1493,6 +1516,49 @@ export class World {
   recoveries: { realm: RealmName; seconds: number; t: number }[] = [];
   /** 0-1 progress of calming the current unpleasant realm (null when the realm is not one to calm). */
   get calmProgress(): number | null { return this.gameOn && this.regFrom ? this.calmMeter : null; }
+
+  // ---------------------------------------------------------------- stages: the sea lets you go when your mind settles
+  /** An unpleasant realm is a stage. The decoder can't leave it: the storm holds the ship (headwind) until the calm
+   * meter is full, i.e. until calm has been sustained, not just glimpsed. Then a sea gate opens ahead, the ship sails
+   * through it, and a calm haven (12 s) follows. A paced-breathing guide (4 s in, 6 s out) appears if the meter stalls. */
+  private stage: Stage | null = null;
+  private havenUntil = 0;
+  private stageArm = 0;
+  private gateMats: THREE.Material[] = [];
+  /** Cleared stages: seconds from entering to sailing out, and whether the breathing guide was shown. */
+  stages: { realm: RealmName; title: string; seconds: number; breath: boolean; t: number }[] = [];
+  get stageInfo(): { title: string; ref: string; realm: RealmName; phase: "storm" | "gate"; progress: number; breathe: boolean; seconds: number } | null {
+    const S = this.stage;
+    return S ? { title: S.title, ref: S.ref, realm: S.realm, phase: S.phase, progress: this.calmMeter, breathe: S.breathe && S.phase === "storm", seconds: this.time - S.start } : null;
+  }
+
+  // ---------------------------------------------------------------- the brain helm and the lantern
+  /** Brain-only steering with one control signal: the helm sweeps port, ahead, starboard, ahead (2.2 s each) and a
+   * focus command takes the highlighted one (a scanning selector, as in single-switch interfaces). Port and
+   * starboard swing the course 45 degrees; ahead sets full sail. A relax command (outside a stage, without a flame
+   * to send) shortens sail. Near an unlit monument, focus kindles the masthead lantern; relaxing sends the flame. */
+  static readonly HELM = ["port", "ahead", "starboard", "ahead"] as const;
+  private helmT = 0;
+  private helmUntil = 0;
+  private helmHeading = 0;
+  private sailUntil = 0;
+  private sailK = 1;
+  private nearUnlit: Landmark | null = null;
+  private nearT = 0;
+  private flight: { from: THREE.Vector3; L: Landmark; t: number } | null = null;
+  /** The helm option under the selector now, or null when the helm isn't the thing focus would do. */
+  get helm(): "port" | "ahead" | "starboard" | null {
+    if (!this.helmLive) return null;
+    return World.HELM[Math.floor(this.helmT / 2.2) % 4];
+  }
+  private helmLive = false;
+  private playNow = false;
+  /** What a brain command does next near a monument: focus kindles the lantern, relax sends the flame. */
+  get lantern(): { step: "kindle" | "send"; name: string } | null {
+    if (this.carried) return { step: "send", name: this.carried.name };
+    return this.playNow && this.nearUnlit && !this.flight && !this.stage ? { step: "kindle", name: this.nearUnlit.name } : null;
+  }
+  get sailTrim(): "full" | "short" | null { return this.time < this.sailUntil ? (this.sailK > 1 ? "full" : "short") : null; }
 
   private hazardAhead(): { g: THREE.Group; x: number; z: number; state: string } | null {
     const P = this.pos, fx = Math.cos(this.heading), fz = Math.sin(this.heading);
@@ -1546,10 +1612,33 @@ export class World {
       this.nextHazardAt = this.time + (this.spawnHazard() ? 22 + Math.random() * 16 : 3);
     }
     const ahead = play ? this.hazardAhead() : null;
-    if (ahead && cmd === "focus" && edge) {                 // focus: steer clear
-      ahead.state = "dodged";
-      this.dodges++;
-      this.onInteract?.("dodge", { x: ahead.x, z: ahead.z, t: this.time, placed: this.dodges });
+    // what a command does depends on the moment: rocks first, then the lantern, then the helm
+    this.nearT -= dt;
+    if (this.nearT <= 0) {
+      this.nearT = 0.3;
+      this.nearUnlit = play ? this.terrain.landmarksNear(P.x, P.z, 75).filter(L => !this.lit.has(L.key))
+        .sort((a, b) => Math.hypot(a.x - P.x, a.z - P.z) - Math.hypot(b.x - P.x, b.z - P.z))[0] ?? null : null;
+    }
+    if (!play) { this.carried = null; this.flight = null; }
+    this.playNow = play;
+    const gateOn = this.stage?.phase === "gate";
+    this.helmLive = play && !ahead && !this.carried && !this.flight && !this.nearUnlit && !gateOn;
+    if (this.helmLive) this.helmT += dt * motion; else this.helmT = 0;
+    if (cmd === "focus" && edge && play) {
+      if (ahead) {                                           // focus: steer clear
+        ahead.state = "dodged";
+        this.dodges++;
+        this.onInteract?.("dodge", { x: ahead.x, z: ahead.z, t: this.time, placed: this.dodges });
+      } else if (this.nearUnlit && !this.carried && !this.flight && !this.stage) {   // focus: kindle the masthead lantern
+        this.carried = this.nearUnlit;
+        this.onInteract?.("lift", { x: P.x, z: P.z, t: this.time, placed: this.lit.size });
+      } else if (this.helmLive) {
+        const opt = World.HELM[Math.floor(this.helmT / 2.2) % 4];
+        if (opt === "ahead") { this.sailK = 1.6; this.sailUntil = this.time + 8; }
+        else { this.helmHeading = this.heading + (opt === "port" ? -0.8 : 0.8); this.helmUntil = this.time + 10; }   // heading grows to starboard
+        this.helmT = 0;
+        this.onInteract?.("helm", { x: P.x, z: P.z, t: this.time, placed: opt === "port" ? -1 : opt === "starboard" ? 1 : 0 });
+      }
     }
     // a calm mind sees the rocks in time and the pilot steers round them; a stressed one needs to focus
     const calmness = clamp(0.5 + 0.6 * this.cur.v - 0.5 * Math.max(0, this.cur.a), 0, 1);
@@ -1577,26 +1666,59 @@ export class World {
       (this.ring.material as THREE.MeshBasicMaterial).color.set("#ffd27a");
     }
     this.hazardNow = ahead;
-    // regulation: in an unpleasant realm, calm evidence fills the meter and visibly calms the sea
+    // the lantern: relaxing sends the kindled flame across to the monument's beacon
+    if (cmd === "relax" && edge && play && this.carried && !this.flight && !this.stage) {
+      this.flight = { from: this.orb.position.clone(), L: this.carried, t: 0 };
+      this.carried = null;
+    }
+    if (this.flight) {
+      const f = this.flight, to = this.beaconAt(f.L);
+      f.t += dt / 1.6;
+      const k = Math.min(1, f.t), e = k * k * (3 - 2 * k);
+      this.spark.visible = true;
+      this.spark.position.lerpVectors(f.from, to, e);
+      this.spark.position.y += Math.sin(Math.PI * k) * 14;
+      if (k >= 1) {
+        this.spark.visible = false; this.flight = null;
+        if (!this.lit.has(f.L.key)) this.lightBeacon(f.L);
+        this.onInteract?.("place", { x: f.L.x, z: f.L.z, t: this.time, placed: this.lit.size });
+      }
+    }
+    const tgt = this.carried ? this.halo : null;   // a kindled lantern glows brighter at the masthead
+    this.halo.scale.setScalar(tgt ? 9 + Math.sin(this.time * 5) * 0.8 : 5);
+    // regulation: an unpleasant realm is a stage the decoder can't leave; sustained calm fills the meter
     const neg = this.realmName === "stress" || this.realmName === "anxiety" || this.realmName === "anger" || this.realmName === "low_mood";
-    if (this.gameOn && neg) {
-      if (this.regFrom !== this.realmName) { this.regFrom = this.realmName; this.regTitle = this.realm.title; this.regStart = this.time; this.calmMeter = 0; }
-      const calmness = clamp(0.5 + 0.6 * this.cur.v - 0.5 * Math.max(0, this.cur.a), 0, 1);
-      this.calmMeter = clamp(this.calmMeter + dt * 0.07 * (calmness - 0.35), 0, 1);
+    if (this.stage && (!play || !this.gameOn)) this.endStage(false);
+    // a stage starts once the realm is in full and the decoded state still agrees for 2 s (not on a passing blip)
+    const agrees = neg && this.realmW >= 0.99 && (this.realmHeld || (this.statesLive ? this.brainState === this.realmName
+      : realmFromVA(this.cur.v, this.cur.a) === this.realmName));
+    this.stageArm = agrees && play && !this.stage ? this.stageArm + dt : 0;
+    if (!this.stage && play && neg && this.realmName && this.stageArm >= 2) {
+      const list = MYTHS[this.realmName], M = this.myth && list.includes(this.myth) ? this.myth : list[0];
+      this.stage = { realm: this.realmName, title: M.title, culture: M.culture, ref: M.ref, start: this.time, phase: "storm",
+        gate: null, gx: 0, gz: 0, gateAt: 0, breathe: false, breathed: false };
+      this.regFrom = this.realmName; this.calmMeter = 0;
+      this.onInteract?.("stage", { x: P.x, z: P.z, t: this.time, placed: this.stages.length });
+    }
+    const S = this.stage;
+    if (S && S.phase === "storm") {
+      // calm evidence: the personal-state model's P(calm) when one is decoding, else the affect estimate
+      const calmness = this.statesLive && this.calmP !== null ? this.calmP : clamp(0.5 + 0.6 * this.cur.v - 0.5 * Math.max(0, this.cur.a), 0, 1);
+      this.calmMeter = clamp(this.calmMeter + dt * 0.09 * (calmness - 0.35), 0, 1);
       if (cmd === "relax" && edge && this.relaxCool === 0) {   // relaxing (alpha up) helps at once
         this.calmMeter = Math.min(1, this.calmMeter + 0.12); this.relaxCool = 3;
         this.onInteract?.("calm", { x: P.x, z: P.z, t: this.time, placed: Math.round(this.calmMeter * 100) });
       }
-    } else if (this.regFrom && this.realmName !== this.regFrom) {
-      if (this.gameOn && (this.realmName === "calm" || this.realmName === null)) {   // made it through
-        const R = { title: this.regTitle }, secs = Math.round(this.time - this.regStart);
-        this.recoveries.push({ realm: this.regFrom, seconds: secs, t: this.time });
-        const near = this.terrain.landmarksNear(P.x, P.z, 160).filter(L => !this.lit.has(L.key))
-          .sort((a, b) => Math.hypot(a.x - P.x, a.z - P.z) - Math.hypot(b.x - P.x, b.z - P.z))[0];
-        if (near) this.lightBeacon(near, false);
-        this.showToast(`${R.title} calmed`, this.recoveries.length, "Cleared", `in ${secs} s · ${this.recoveries.length} cleared`);
-      }
-      this.regFrom = null; this.calmMeter = 0;
+      if (!S.breathe && this.time - S.start > 25 && this.calmMeter < 0.6) { S.breathe = true; S.breathed = true; }
+      if (this.calmMeter >= 1) this.openGate(S);
+    } else if (S && S.phase === "gate") {
+      this.calmMeter = 1;
+      const d = Math.hypot(S.gx - P.x, S.gz - P.z);
+      if (S.gate) S.gate.children[2].rotation.y += dt * 0.6;
+      if (d < 11 || this.time - S.gateAt > 45) this.endStage(true);
+    } else if (cmd === "relax" && edge && play && !this.carried && !this.flight && this.helmLive) {   // shorten sail
+      this.sailK = 0.45; this.sailUntil = this.time + 6;
+      this.onInteract?.("sail", { x: P.x, z: P.z, t: this.time, placed: 0 });
     }
     // lit beacons pulse gently
     for (const b of this.beacons2.values()) {
@@ -1605,6 +1727,65 @@ export class World {
     }
   }
   private hazardNow: { x: number; z: number } | null = null;
+
+  /** The stage's way out: a pair of stone pillars and a column of light in open water ahead. */
+  private openGate(S: Stage) {
+    const T = this.terrain, P = this.pos;
+    const open = (x: number, z: number) => { for (let q = 0; q < 8; q++) if (T.height(x + Math.cos(q * 0.785) * 10, z + Math.sin(q * 0.785) * 10) > T.waterY - 1.6) return false; return true; };
+    let gx = 0, gz = 0, ok = false;
+    for (const dd of [70, 55, 90, 40]) for (const da of [0, 0.3, -0.3, 0.6, -0.6, 1, -1]) {
+      if (ok) break;
+      gx = P.x + Math.cos(this.heading + da) * dd; gz = P.z + Math.sin(this.heading + da) * dd; ok = open(gx, gz);
+    }
+    S.phase = "gate"; S.gateAt = this.time; S.breathe = false;
+    if (!ok) { this.endStage(true); return; }
+    if (!this.gateMats.length) this.gateMats = [
+      new THREE.MeshLambertMaterial({ color: 0xcfc6b4 }),
+      new THREE.MeshBasicMaterial({ color: 0xffd58a, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
+    ];
+    const [stone, light] = this.gateMats, g = new THREE.Group(), y = T.waterY;
+    const a = Math.atan2(gz - P.z, gx - P.x);
+    for (const sw of [-1, 1]) {
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.2, 16, 10), stone);
+      p.position.set(-Math.sin(a) * sw * 7, y + 6, Math.cos(a) * sw * 7);
+      g.add(p);
+    }
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 5.5, 70, 20, 1, true), light);
+    beam.position.y = y + 30;
+    g.add(beam);
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.4, 17), stone);
+    lintel.position.y = y + 14.6; lintel.rotation.y = -a;   // its long (z) axis spans the two pillars
+    g.add(lintel);
+    g.position.set(gx, 0, gz);
+    this.scene.add(g);
+    S.gate = g; S.gx = gx; S.gz = gz;
+    this.showToast("The way is open", this.stages.length + 1, S.title, "Sail through the gate");
+  }
+
+  /** Leave the stage: sailed through the gate (cleared) or abandoned (a study protocol started, a new world). */
+  private endStage(cleared: boolean) {
+    const S = this.stage;
+    if (!S) return;
+    if (S.gate) { this.scene.remove(S.gate); S.gate.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose(); }); }
+    this.stage = null; this.regFrom = null;
+    if (!cleared) { this.calmMeter = 0; return; }
+    const P = this.pos, secs = Math.round(this.time - S.start);
+    this.stages.push({ realm: S.realm, title: S.title, seconds: secs, breath: S.breathed, t: this.time });
+    this.recoveries.push({ realm: S.realm, seconds: secs, t: this.time });
+    this.calmMeter = 0;
+    const near = this.terrain.landmarksNear(P.x, P.z, 160).filter(L => !this.lit.has(L.key))
+      .sort((a, b) => Math.hypot(a.x - P.x, a.z - P.z) - Math.hypot(b.x - P.x, b.z - P.z))[0];
+    if (near) this.lightBeacon(near, false);
+    this.showToast(`${S.title} cleared`, this.stages.length, `Stage ${this.stages.length} cleared`, `Regulated in ${secs} s`);
+    this.onInteract?.("cleared", { x: P.x, z: P.z, t: this.time, placed: secs });
+    if (!this.realmHeld) {   // a calm haven follows, whatever the decoder says for the next 12 s
+      const list = MYTHS.calm;
+      this.realmName = "calm"; this.myth = list[Math.floor(Math.random() * list.length)];
+      this.realmPending = "calm"; this.realmPendingFor = 0; this.havenUntil = this.time + 12;
+      this.chapters.push({ realm: "calm", title: this.myth.title, t: this.time });
+      this.onChapter?.("calm", this.myth.title, this.myth.line);
+    }
+  }
 
   private lightBeacon(L: Landmark, toast = true) {
     this.lit.add(L.key);
@@ -1623,12 +1804,19 @@ export class World {
     this.carried = null; this.aim = null;
     for (const h of this.hazards) this.scene.remove(h.g);
     this.hazards = []; this.dodges = 0; this.hits = 0; this.recoveries = []; this.regFrom = null; this.calmMeter = 0;
+    if (this.stage) this.endStage(false);
+    this.stages = []; this.havenUntil = 0; this.flight = null; this.helmUntil = 0; this.sailUntil = 0;
     if (this.spark) this.spark.visible = false;
   }
 
   // ---------------------------------------------------------------- realms: the six states retell the voyage
   private updateRealm(dt: number) {
     if (this.realmHeld) return;
+    if (this.stage || this.time < this.havenUntil) {   // a stage holds until it is cleared; the haven holds 12 s
+      this.realmPending = this.realmName; this.realmPendingFor = 0;
+      if (this.realmName) this.realmW = Math.min(1, this.realmW + dt * 0.25);
+      return;
+    }
     const want = (this.statesLive ? (this.brainState && REALMS[this.brainState as RealmName] ? this.brainState : this.realmPending)
       : realmFromVA(this.cur.v, this.cur.a)) as RealmName | null;
     if (want !== this.realmPending) { this.realmPending = want; this.realmPendingFor = 0; }
@@ -1642,7 +1830,7 @@ export class World {
         if (want && this.myth) {
           const R = this.myth;
           this.chapters.push({ realm: want, title: R.title, t: this.time });
-          this.showToast(R.title, this.chapters.length, `Chapter ${this.chapters.length}`, R.line);
+          this.showToast(R.title, this.chapters.length, `${REALM_LABEL[want]} · chapter ${this.chapters.length}`, R.ref);
           this.onChapter?.(want, R.title, R.line);
         }
       }

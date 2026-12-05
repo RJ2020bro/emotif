@@ -714,17 +714,17 @@ function runEngine(channels, model, seconds, va, artifactsEvery = 0) {
       cmds.get(k).add(c);
     });
     assert.equal(sim.storySegment, "Resting baseline");
-    const total = sim.calibSec + So.STORY_SECONDS + 10;          // into the first segment again (20 s long)
+    const total = sim.calibSec + So.STORY_SECONDS + 10;          // into the first segment again (14 s long)
     for (let i = 0; i < sim.fs * total; i++) {
       e.push([sim.sample()]);
       if (seen.at(-1) !== sim.storySegment) seen.push(sim.storySegment);
-      if (sim.storySegment === "Stress: a storm rises") assert.equal(sim.activeState, "stress");
+      if (sim.storySegment === "Stress: a storm holds the ship") assert.equal(sim.activeState, "stress");
     }
     const labels = So.STORY.map(s => s.label);
     const expect = ["Resting baseline", ...labels.filter((l, i) => i === 0 || l !== labels[i - 1]), labels[0]];
     assert.deepEqual(seen, expect, "story order, then it loops");
     assert.ok(Math.abs(So.STORY_SECONDS - 180) <= 30, `about three minutes (${So.STORY_SECONDS} s)`);
-    assert.ok(cmds.get("Focus: steer clear").has("focus") && cmds.get("Relax: calm the sea").has("relax"), JSON.stringify([...cmds].map(([k, v]) => [k, [...v]])));
+    assert.ok(cmds.get("Focus: take the helm").has("focus") && cmds.get("Slow breaths: calm the storm").has("relax"), JSON.stringify([...cmds].map(([k, v]) => [k, [...v]])));
     console.log(`story mode OK: ${labels.length} segments over ${So.STORY_SECONDS} s, loops, focus and relax segments issue focus and relax`);
   }
   // valence / arousal targeting still reads back through the neuro-markers (the browser test relies on it)

@@ -7,9 +7,10 @@ import type { Feature, WorldSpec } from "./worldspec";
 export const CHUNK = 24;
 export const REGION = 96;   // landmark grid (a multiple of CHUNK)
 /** The six seafaring traditions the islands are drawn from, one for each decoded state (see REALMS in world.ts). */
-export const CULTURES = ["greek", "polynesian", "celtic", "norse", "egyptian", "japanese", "chinese", "hindu", "aztec"] as const;
+export const CULTURES = ["greek", "polynesian", "celtic", "norse", "egyptian", "japanese", "chinese", "hindu", "aztec", "mesopotamian", "inuit", "slavic"] as const;
 export type Culture = typeof CULTURES[number];
-export type LandmarkKind = "temple" | "pharos" | "oak" | "colossus" | "tholos" | "sphinx" | "ahu" | "marae" | "circle" | "stoneship" | "runestone" | "obelisk" | "pylon" | "torii" | "pagoda" | "shikhara" | "pyramid";
+export type LandmarkKind = "temple" | "pharos" | "oak" | "colossus" | "tholos" | "sphinx" | "ahu" | "marae" | "circle" | "stoneship" | "runestone" | "obelisk" | "pylon" | "torii" | "pagoda" | "shikhara" | "pyramid"
+  | "ziggurat" | "stele" | "inuksuk" | "snowhouse" | "church" | "alatyr";
 const KINDS: Record<Culture, LandmarkKind[]> = {
   greek: ["temple", "temple", "tholos", "colossus", "pharos", "sphinx", "oak"],
   polynesian: ["ahu", "marae", "marae"],
@@ -20,6 +21,9 @@ const KINDS: Record<Culture, LandmarkKind[]> = {
   chinese: ["pagoda"],
   hindu: ["shikhara"],
   aztec: ["pyramid"],
+  mesopotamian: ["ziggurat", "ziggurat", "stele"],
+  inuit: ["inuksuk", "inuksuk", "snowhouse"],
+  slavic: ["church", "alatyr"],
 };
 // Names are real places and real kinds of monument from each tradition (islands of the Odyssey and the Aegean;
 // Polynesian islands and Rapa Nui, the only home of the moai; the Otherworld isles of Celtic and Arthurian legend;
@@ -34,6 +38,10 @@ const ISLES: Record<Culture, string[]> = {
   chinese: ["Penglai", "Fangzhang", "Yingzhou", "Huaguo Shan", "Huaxu"],
   hindu: ["Lanka", "Dvārakā", "Maṇidvīpa", "Rāmeśvaram"],
   aztec: ["Aztlán", "Mictlān", "Tamoanchan", "Tlālōcān"],
+  // Dilmun (Bahrain and Failaka in the Gulf), the cities of Sumer; Nunavut places in Inuktitut; Slavic holy isles
+  mesopotamian: ["Dilmun", "Failaka", "Eridu", "Ur", "Uruk"],
+  inuit: ["Qikiqtaaluk", "Kinngait", "Iglulik", "Mittimatalik", "Sanirajak"],
+  slavic: ["Buyan", "Kitezh", "Rügen", "Valaam", "Solovki"],
 };
 export type Landmark = { key: string; x: number; z: number; y: number; kind: LandmarkKind; culture: Culture; rot: number; size: number; ruined: boolean;
   name: string; r0: number; r1: number; beacon: [number, number, number] };   // beacon: where its fire burns
@@ -58,6 +66,12 @@ const landmarkTitle = (kind: LandmarkKind, ruined: boolean, pick: (list: string[
     case "pagoda": return "Pagoda";
     case "shikhara": return `Temple of ${pick(["Shiva", "Vishnu", "Durga"])}`;
     case "pyramid": return `Pyramid of ${pick(["Quetzalcōātl", "Tlāloc", "Tezcatlipoca"])}`;
+    case "ziggurat": return `Ziggurat of ${pick(["Enki", "Nanna", "Inanna", "Ninhursag"])}`;
+    case "stele": return "Basalt stele";
+    case "inuksuk": return "Inuksuit";
+    case "snowhouse": return "Snow house (iglu)";
+    case "church": return "White-stone church";
+    case "alatyr": return "Alatyr stone";
   }
 };
 export const KIND = { ground: 0, sway: 1, glow: 2, bloom: 3, plain: 4, grass: 5, leaf: 6, bark: 7, stone: 8 } as const;
@@ -198,8 +212,10 @@ export class Terrain {
     const isle = kind === "ahu" ? "Rapa Nui" : isles[Math.floor(ihash(rx, rz, s + 5) * isles.length)];
     const up: Record<LandmarkKind, number> = { temple: 1.1 * size, pharos: 0.6 + 15 * size, oak: 2.2, colossus: 20.8 * size, tholos: 0.5 + 1.05 * size,
       sphinx: 1.2 + 11.9 * size, ahu: 1, marae: 1, circle: 2.2, stoneship: 1, runestone: 1, obelisk: 0.6 + 12.7 * size, pylon: 1,
-      torii: 2 * size, pagoda: 0.6 + 15.6 * size, shikhara: 1 + 13.6 * size, pyramid: 0.95 + 11.4 * size };
-    const off = kind === "temple" ? 10.6 * size : kind === "pylon" ? 7.5 * size : kind === "torii" ? 4.2 * size : 0;
+      torii: 2 * size, pagoda: 0.6 + 15.6 * size, shikhara: 1 + 13.6 * size, pyramid: 0.95 + 11.4 * size,
+      ziggurat: 0.95 + 9.8 * size, stele: 0.95, inuksuk: 0.95, snowhouse: 0.95, church: 0.95, alatyr: 0.95 + 1.4 * size };
+    const off = kind === "temple" ? 10.6 * size : kind === "pylon" ? 7.5 * size : kind === "torii" ? 4.2 * size
+      : kind === "stele" || kind === "inuksuk" ? 2.6 * size : kind === "snowhouse" ? 4.4 * size : kind === "church" ? 5.6 * size : 0;
     const side = kind === "torii" ? 5.2 * size : kind === "ahu" ? 5 * size : 0;
     const c0 = Math.cos(L.rot), s0 = Math.sin(L.rot);
     L.kind = kind; L.culture = c;
@@ -544,8 +560,12 @@ function fieldGround(mb: MB, T: Terrain, cx: number, cz: number, step: number, f
       const L: RGB = [toLin(col[0]), toLin(col[1]), toLin(col[2])];
       mb.p.push(q[0], q[1], q[2]); mb.n.push(-hx / l, 1 / l, -hz / l); mb.c.push(L[0], L[1], L[2]); mb.e.push(KIND.ground, 0); mb.u.push(0, 0);
     }
+    // the natural sea is opaque: sea floor that lies wholly under it is never seen, so it isn't built (in a sea
+    // world that is most of the ground; its triangles were shaded every frame and then hidden by the water)
+    const floor = T.spec.style === "natural" ? T.waterY - 0.6 : -Infinity;
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const a = base + j * (n + 1) + i, b = a + 1, d = a + n + 1, c = d + 1;
+      if (Math.max(P[a - base][1], P[b - base][1], P[c - base][1], P[d - base][1]) < floor) continue;
       mb.i.push(a, d, c, a, c, b);
     }
     return;
@@ -1063,6 +1083,91 @@ function buildLandmark(mb: MB, T: Terrain, L: Landmark) {
       flame(x, y + 11.4 * S, z, 1);
       break;
     }
+    case "ziggurat": {   // Sumerian temple tower of mud brick (as at Ur): three terraces, a front stair, a glazed shrine on top
+      const BRICK: RGB = [0.6, 0.47, 0.34], BAND: RGB = [0.46, 0.35, 0.25], GLAZE: RGB = [0.16, 0.34, 0.6];
+      const tiers: [number, number][] = [[8, 3], [5.6, 2.6], [3.6, 2.2]];
+      let yy = y - 1;
+      tiers.forEach(([w, h], k) => {
+        const hh = h * S + (k ? 0 : 1);
+        mb.obox(x, yy, z, w * S, hh, w * 0.82 * S, rot, BRICK, K.plain, y);
+        mb.obox(x, yy + hh - 0.35 * S, z, w * S + 0.05, 0.35 * S, w * 0.82 * S + 0.05, rot, BAND, K.plain, y);   // bitumen band
+        yy += hh;
+      });
+      for (let k = 0; k < 6; k++) {                                                            // the great stair to the first terrace
+        const [sx, sz] = at((8 + 5.5 - k) * S, 0);
+        mb.obox(sx, y - 1, sz, 0.55 * S, (k + 1) * 0.5 * S + 1, 1.3 * S, rot, BAND, K.plain, y);
+      }
+      mb.obox(x, yy, z, 1.7 * S, 2 * S, 1.5 * S, rot, GLAZE, K.plain, y);                       // the shrine
+      flame(x, yy + 2 * S, z, 1);
+      break;
+    }
+    case "stele": {   // a basalt law stele with a rounded top, as Babylonian kings set up in temple courts
+      const BASALT: RGB = [0.2, 0.21, 0.23];
+      mb.obox(x, y - 0.8, z, 1.6 * S, 0.9, 1.1 * S, rot, MEGALITH, K.plain, y);
+      mb.obox(x, y, z, 0.45 * S, 4.2 * S, 1.05 * S, rot, BASALT, K.plain, y);
+      mb.blob(x, y + 4.2 * S, z, 0.5 * S, 0.7 * S, 1.05 * S, BASALT, K.plain, y, true, sd);
+      const [fx, fz] = at(2.6 * S, 0);
+      flame(fx, y, fz, 1);
+      break;
+    }
+    case "inuksuk": {   // stone figures that mark routes and places on the land (Inuktitut: inuksuk, plural inuksuit)
+      const ROCK: RGB = [0.5, 0.51, 0.53], ROCK2: RGB = [0.42, 0.43, 0.45];
+      for (let n = 0; n < 3; n++) {
+        const [cx, cz] = at(-2 * S + n * 0.4 * S, (n - 1) * 5 * S), k = (n === 1 ? 1.25 : 0.95) * S, q = r(n + 30);
+        for (const sw of [-1, 1]) {                                                            // legs: two stacked piles
+          const [lx, lz] = [cx - Math.sin(rot) * sw * 0.55 * k, cz + Math.cos(rot) * sw * 0.55 * k];
+          mb.obox(lx, y - 0.4, lz, 0.32 * k, 1.5 * k + 0.4, 0.28 * k, rot + q * 0.3, ROCK, K.plain, y);
+        }
+        mb.obox(cx, y + 1.5 * k, cz, 0.36 * k, 0.32 * k, 1.05 * k, rot, ROCK2, K.plain, y);     // hips slab
+        mb.obox(cx, y + 1.82 * k, cz, 0.3 * k, 0.9 * k, 0.5 * k, rot + 0.1, ROCK, K.plain, y);  // body
+        mb.obox(cx, y + 2.72 * k, cz, 0.24 * k, 0.26 * k, 1.5 * k, rot, ROCK2, K.plain, y);    // arms
+        mb.obox(cx, y + 2.98 * k, cz, 0.26 * k, 0.5 * k, 0.3 * k, rot + 0.2, ROCK, K.plain, y); // head
+      }
+      const [fx, fz] = at(2.6 * S, 0);
+      flame(fx, y, fz, 0.8);                                                                   // a qulliq, the seal-oil lamp
+      break;
+    }
+    case "snowhouse": {   // a domed snow house with an entrance tunnel and a lit lamp inside
+      const SNOW: RGB = [0.9, 0.94, 0.97], ICE: RGB = [0.72, 0.86, 0.95];
+      mb.blob(x, y - 0.4, z, 3.2 * S, 2.7 * S, 3.2 * S, SNOW, K.plain, y, true, sd, true);
+      const [tx, tz] = at(3.4 * S, 0);
+      mb.blob(tx, y - 0.4, tz, 1.4 * S, 1.3 * S, 1.2 * S, SNOW, K.plain, y, true, sd + 1);
+      const [wx, wz] = at(1.2 * S, 2.6 * S);
+      mb.blob(wx, y + 1.3 * S, wz, 0.45 * S, 0.4 * S, 0.45 * S, ICE, K.glow, y, true, sd + 2);   // ice window, lamplit
+      const [fx, fz] = at(4.4 * S, 0);
+      flame(fx, y, fz, 0.8);
+      break;
+    }
+    case "church": {   // a white-stone church with gilded onion domes, as in the legend of Kitezh on Lake Svetloyar
+      const WALL: RGB = [0.92, 0.9, 0.85], ROOF: RGB = [0.34, 0.42, 0.36];
+      mb.obox(x, y - 1, z, 3.2 * S, 5 * S + 1, 2.8 * S, rot, WALL, K.plain, y);
+      mb.cone(x, y + 5 * S, z, 3.6 * S, 0.6 * S, 1.6 * S, 4, rot + Math.PI / 4, ROOF, K.plain, y, false);
+      const dome = (dx: number, dw: number, k: number) => {
+        const [px, pz] = at(dx, dw), base = y + 5 * S + (k > 1 ? 1.2 * S : 0.4 * S);
+        mb.cone(px, base, pz, 0.85 * k * S, 0.85 * k * S, 1.6 * k * S, 12, 0, WALL, K.plain, y, true);   // drum
+        mb.blob(px, base + 2.1 * k * S, pz, 1.05 * k * S, 1.0 * k * S, 1.05 * k * S, GOLD, K.glow, y, true, sd);
+        mb.cone(px, base + 2.9 * k * S, pz, 0.5 * k * S, 0, 1.1 * k * S, 10, 0, GOLD, K.glow, y, true);   // onion tip
+        mb.obox(px, base + 3.9 * k * S, pz, 0.05 * S, 0.9 * k * S, 0.05 * S, rot, GOLD, K.glow, y);     // cross
+        mb.obox(px, base + 4.4 * k * S, pz, 0.05 * S, 0.06 * S, 0.32 * k * S, rot, GOLD, K.glow, y);
+      };
+      dome(0, 0, 1.8);
+      for (const [u, w] of [[-2, -1.8], [-2, 1.8], [2, -1.8], [2, 1.8]]) dome(u * S, w * S, 0.85);
+      const [fx, fz] = at(5.6 * S, 0);
+      flame(fx, y, fz, 0.8);
+      break;
+    }
+    case "alatyr": {   // the Alatyr stone of East Slavic charms, under an old oak on the isle of Buyan
+      const WHITE: RGB = [0.9, 0.89, 0.84], BARK: RGB = [0.36, 0.27, 0.2], OAK: RGB = [0.3, 0.42, 0.22];
+      mb.blob(x, y + 0.1 * S, z, 3.2 * S, 1.3 * S, 2.4 * S, WHITE, K.stone, y, true, sd, true);
+      const [ox, oz] = at(-5 * S, 3 * S);
+      mb.cone(ox, y - 0.5, oz, 1 * S, 0.55 * S, 7 * S, 9, 0, BARK, K.bark, y, true);
+      for (let k = 0; k < 5; k++) {
+        const a = k * 1.26 + r(k + 40), d = (k ? 2.6 : 0) * S;
+        mb.blob(ox + Math.cos(a) * d, y + (7 + (k ? 0 : 1.6)) * S, oz + Math.sin(a) * d, 3 * S, 2.2 * S, 3 * S, OAK, K.sway, y, true, sd + k, true);
+      }
+      flame(x, y + 1.4 * S, z, 1);
+      break;
+    }
     case "sphinx": {   // a votive column crowned by a sphinx, as the Naxians dedicated at Delphi
       mb.obox(x, y - 1, z, 2.1 * S, 1.6, 2.1 * S, rot, MARBLE_D, K.plain, y);
       mb.obox(x, y + 0.6, z, 1.5 * S, 0.6, 1.5 * S, rot, MARBLE_D, K.plain, y);
@@ -1082,6 +1187,8 @@ function buildLandmark(mb: MB, T: Terrain, L: Landmark) {
     egyptian: [[0.94, 0.92, 0.86], [0.92, 0.9, 0.82], [0.2, 0.45, 0.62]], japanese: [[0.85, 0.2, 0.15], [0.94, 0.93, 0.9], [0.2, 0.24, 0.36]],
     chinese: [[0.2, 0.32, 0.55], [0.7, 0.18, 0.16], [0.86, 0.76, 0.5]], hindu: [[0.92, 0.58, 0.18], [0.82, 0.2, 0.3], [0.94, 0.92, 0.86]],
     aztec: [[0.94, 0.92, 0.86], [0.18, 0.55, 0.55], [0.75, 0.25, 0.18]],
+    mesopotamian: [[0.86, 0.8, 0.66], [0.55, 0.3, 0.2], [0.3, 0.4, 0.6]], inuit: [[0.62, 0.5, 0.36], [0.8, 0.72, 0.58], [0.38, 0.3, 0.22]],
+    slavic: [[0.94, 0.92, 0.86], [0.7, 0.16, 0.14], [0.3, 0.42, 0.6]],
   };
   const SKIN: RGB[] = [[0.55, 0.38, 0.28], [0.74, 0.55, 0.42], [0.42, 0.29, 0.21], [0.82, 0.64, 0.5]];
   const n = 3 + Math.floor(r(90) * 3);

@@ -443,3 +443,24 @@ ol.wiz > li[data-state="todo"] { border-style: dashed; }
 .refs summary { cursor: pointer; font-weight: 600; min-height: 32px; }
 .refs li { margin: 4px 0; }
 @media (max-width: 640px) { .find { grid-template-columns: 1fr; gap: 4px; } }
+/* brain helm: the highlighted course is the one a focus command takes */
+.mind-hud .helm { display: flex; gap: 4px; }
+.mind-hud .helm span { padding: 4px 9px; border-radius: 8px; font: 600 12.5px var(--font-sans); color: rgba(255, 255, 255, .55); border: 1px solid rgba(255, 255, 255, .14); transition: background .25s, color .25s; }
+.mind-hud .helm span.on { background: #ffc46b; color: #1a1408; border-color: #ffc46b; }
+/* paced breathing guide: 4 s in, 6 s out (6 breaths a minute) */
+.breath { position: absolute; left: 50%; top: 30%; width: 120px; height: 120px; margin: -60px 0 0 -60px; pointer-events: none; z-index: 3; display: grid; place-items: center; }
+.breath i { position: absolute; inset: 0; border-radius: 50%; border: 2px solid rgba(255, 236, 200, .85); background: radial-gradient(circle, rgba(255, 220, 160, .18), transparent 70%); animation: breathe 10s ease-in-out infinite; }
+.breath b { position: absolute; font: 600 13px var(--font-sans); color: #fff; text-shadow: 0 1px 6px rgba(0, 0, 0, .6); opacity: 0; }
+.breath b.in { animation: bin 10s linear infinite; }
+.breath b.out { animation: bout 10s linear infinite; }
+@keyframes breathe { 0% { transform: scale(.55); } 40% { transform: scale(1); } 100% { transform: scale(.55); } }
+@keyframes bin { 0%, 38% { opacity: 1; } 40%, 100% { opacity: 0; } }
+@keyframes bout { 0%, 39% { opacity: 0; } 41%, 98% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .breath i { animation-duration: 10s; } }
+/* stage card: where you are, where the myth comes from, how far to calm */
+.stage-card { position: absolute; left: 14px; top: 14px; max-width: min(340px, calc(100% - 28px)); padding: 10px 14px 12px; border-radius: 12px; background: rgba(10, 13, 18, .6); border: 1px solid rgba(255, 255, 255, .14); color: #eef2f5; z-index: 3; backdrop-filter: blur(6px); display: grid; gap: 2px; }
+.stage-card .k { font: 600 10.5px var(--font-sans); letter-spacing: .14em; text-transform: uppercase; color: #ffd58a; }
+.stage-card b { font: 600 18px var(--font-display); }
+.stage-card small { font: 12px/1.35 var(--font-sans); color: #c9d1d8; }
+.stage-meter { margin-top: 8px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .16); overflow: hidden; }
+.stage-meter i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #8fd0c8, #ffd58a); transition: width .3s; }
