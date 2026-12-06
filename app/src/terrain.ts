@@ -219,7 +219,9 @@ export class Terrain {
     const side = kind === "torii" ? 5.2 * size : kind === "ahu" ? 5 * size : 0;
     const c0 = Math.cos(L.rot), s0 = Math.sin(L.rot);
     L.kind = kind; L.culture = c;
-    L.name = `${landmarkTitle(kind, L.ruined, xs => xs[Math.floor(ihash(rx, rz, s + 8) * xs.length)])}, ${isle}`;
+    // monuments tied to one real place keep it: the Colossus stood at Rhodes; the Sphinx column was a Naxian dedication
+    const place = kind === "colossus" ? "Rhodes" : kind === "sphinx" ? "Naxos" : isle;
+    L.name = `${landmarkTitle(kind, L.ruined, xs => xs[Math.floor(ihash(rx, rz, s + 8) * xs.length)])}, ${place}`;
     L.beacon = [L.x + off * c0 - side * s0, L.y + up[kind], L.z + off * s0 + side * c0];
   }
 

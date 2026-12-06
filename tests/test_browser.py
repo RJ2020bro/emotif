@@ -447,7 +447,8 @@ def check_mind_control(page):
     wait(page, "window.emotif.world.calmProgress >= 0.1", 20, "relaxing calms the sea")
     page.evaluate("(() => { const w = window.emotif.world; clearInterval(w.setMoodHold); w.setMoodHold = setInterval(() => { w.target = { v: 0.6, a: -0.3 }; w.cur = { v: 0.6, a: -0.3 }; }, 50); })()")
     try:
-        wait(page, "window.emotif.world.stageInfo && window.emotif.world.stageInfo.phase === 'gate'", 60, "sustained calm opens the sea gate")
+        # with no open water for the gate the stage clears at once, so a cleared stage also counts
+        wait(page, "(window.emotif.world.stageInfo && window.emotif.world.stageInfo.phase === 'gate') || window.emotif.world.stages.length >= 1", 60, "sustained calm opens the sea gate")
     except AssertionError:
         print("stage state:", page.evaluate("""(() => { const w = window.emotif.world, e = window.emotif.engine; return JSON.stringify({ stage: w.stageInfo, meter: w.calmMeter, bar: w.calmBar,
           cur: w.cur, live: w.statesLive, calmP: w.calmP, land: w.landRisen, cal: e.calibrated, game: w.gameOn, ship: w.shipMode, inter: w.interactive, realm: w.realmName }); })()"""))
@@ -477,13 +478,12 @@ def check_mind_control(page):
     # brain helm: focus takes the highlighted course
     page.evaluate("window.emotif.mind.update = () => ({ level: 0, command: null, holdFor: 0, held: false })")
     page.evaluate("(() => { const w = window.emotif.world; w.lit.has = () => true; })()")
-    wait(page, "window.emotif.world.helm === 'port'", 15, "helm selector sweeps to port")
-    wait(page, "!document.getElementById('helm').hidden", 3, "helm shown on the HUD")
-    h0 = page.evaluate("window.emotif.world.heading")
-    page.evaluate("window.emotif.mind.update = () => ({ level: 1.2, command: 'focus', holdFor: 2, held: false })")
-    wait(page, "window.emotif.world.helmUntil > window.emotif.world.time", 5, "focus takes the course")
-    time.sleep(3)
-    assert page.evaluate("window.emotif.world.heading") < h0 - 0.2, "the ship turns to port"
+    wait(page, "window.emotif.world.helm !== null && !document.getElementById('helm').hidden", 15, "helm shown on the HUD")
+    # focus is armed inside the page the moment port lights, so a slow round trip can't let the selector move on
+    page.evaluate("""(() => { const e = window.emotif, w = e.world; const t = setInterval(() => { if (w.helm === 'port') { clearInterval(t);
+      w.testH0 = w.heading; e.mind.update = () => ({ level: 1.2, command: 'focus', holdFor: 2, held: false }); } }, 10); })()""")
+    wait(page, "window.emotif.world.testH0 !== undefined && window.emotif.world.helmUntil > window.emotif.world.time", 20, "focus takes the course")
+    wait(page, "window.emotif.world.heading < window.emotif.world.testH0 - 0.2", 15, "the ship turns to port")
     page.evaluate("(() => { const w = window.emotif.world; delete w.lit.has; })()")
     page.evaluate("(() => { const w = window.emotif.world; clearInterval(w.setMoodHold); delete w.updateRealm; delete w.setBrainState; delete window.emotif.mind.update; })()")
     page.select_option("#worldStyle", "auto")

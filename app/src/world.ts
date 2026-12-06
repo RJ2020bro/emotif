@@ -432,6 +432,56 @@ function blankTexture(): THREE.Texture {
   t.needsUpdate = true;
   return t;
 }
+/** Ship planking, drawn once: 6 planks per world unit with staggered butt joints, caulked seams and grain.
+ * Shape and extrude UVs are in world units, so one repeat is one unit of deck or hull. Null outside a browser. */
+function plankTexture(): THREE.Texture | null {
+  if (typeof document === "undefined") return null;
+  const N = 256, P = 6, c = document.createElement("canvas");
+  c.width = c.height = N;
+  const g = c.getContext("2d");
+  if (!g) return null;
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const ph = N / P;
+  for (let k = 0; k < P; k++) {
+    const y0 = k * ph, tone = 0.86 + 0.22 * rnd();
+    g.fillStyle = `rgb(${Math.round(176 * tone)},${Math.round(132 * tone)},${Math.round(88 * tone)})`;
+    g.fillRect(0, y0, N, ph);
+    for (let q = 0; q < 14; q++) {   // grain: long faint streaks along the plank
+      g.strokeStyle = `rgba(${rnd() < 0.5 ? "70,45,25" : "235,200,150"},${0.05 + 0.07 * rnd()})`;
+      g.lineWidth = 0.6 + rnd();
+      const yy = y0 + 2 + rnd() * (ph - 4);
+      g.beginPath(); g.moveTo(0, yy); g.bezierCurveTo(N * 0.3, yy + (rnd() - 0.5) * 3, N * 0.7, yy + (rnd() - 0.5) * 3, N, yy); g.stroke();
+    }
+    g.fillStyle = "rgba(48,30,18,0.85)";   // caulked seam and a butt joint, staggered plank to plank
+    g.fillRect(0, y0, N, 1.6);
+    const jx = ((k * 0.37 + 0.13) % 1) * N;
+    g.fillRect(jx, y0, 1.6, ph);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+/** Weathered sea-rock geometry: a subdivided icosahedron with smooth noise displacement (shared positions move
+ * together, so no cracks), coloured dark and wet with algae below the waterline, lighter and dry above. */
+function rockGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.IcosahedronGeometry(1, 2);
+  const p = geo.attributes.position as THREE.BufferAttribute, col = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const r = 1 + 0.16 * Math.sin(3.1 * x + 1.7 * y) * Math.cos(2.3 * z + 0.4) + 0.08 * Math.sin(7.3 * x - 5.1 * z + 2.1 * y) + 0.05 * Math.cos(11 * y + 3 * x);
+    p.setXYZ(i, x * r, y * r * (y > 0.55 ? 0.9 : 1), z * r);
+    const yy = y * r, n = 0.5 + 0.5 * Math.sin(9 * x + 4 * z + 6 * y);
+    const wet = clamp((0.05 - yy) / 0.5, 0, 1), dry = clamp((yy + 0.1) / 1.0, 0, 1);
+    const base = 0.3 + 0.22 * dry + 0.06 * n;
+    col[i * 3] = base * (1.02 - 0.3 * wet); col[i * 3 + 1] = base * (1.0 - 0.12 * wet); col[i * 3 + 2] = base * (0.95 - 0.25 * wet);
+  }
+  geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
 function flatNormal(): THREE.Texture {
   const t = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
   t.needsUpdate = true;
@@ -551,6 +601,7 @@ export class World {
   get aiming(): boolean { return !!this.hazardNow; }   // rocks ahead: focus to steer clear
   // voyage: in sea worlds the explorer is a spirit ship whose lantern is the glowing orb; it sails to landmarks
   private ship!: THREE.Group;
+  private planks: THREE.Texture | null = null;
   private sail!: THREE.Mesh;
   private shipParts: Record<string, THREE.Object3D> = {};
   private sailBands!: THREE.Group;
@@ -675,12 +726,12 @@ export class World {
    * look around by dragging. Only a sea world has a deck to stand on. */
   viewMode: "chase" | "deck" = "chase";
   private lookYaw = 0;
-  private lookPitch = -0.08;
+  private lookPitch = -0.16;   // a little down, so the bow is in view
   private get deckView(): boolean { return this.viewMode === "deck" && this.mode === "world" && this.shipMode && !this.inVR; }
   setViewMode(m: "chase" | "deck") {
     if (m === this.viewMode) return;
     this.viewMode = m;
-    this.lookYaw = 0; this.lookPitch = -0.08;
+    this.lookYaw = 0; this.lookPitch = -0.16;
     if (m === "chase") {
       this.rig.position.set(0, 0, 0); this.rig.rotation.set(0, 0, 0); this.rig.updateMatrixWorld();
       this.camera.rotation.set(0, 0, 0);
@@ -773,9 +824,10 @@ export class World {
     }
     H.tex.needsUpdate = true;
   }
-  /** Stand the rig at the bow, ahead of the sail, facing forward; the ship carries you, your head looks around. */
+  /** Stand the rig on the foredeck just ahead of the sail, facing forward: the bow and both rails sit in the lower
+   * field of view and the sail fills the view behind. The ship carries you; your head looks around. */
   private placeRig() {
-    const h = this.heading, back = 2.0;   // ship-local x: the mast is at 0.3, the stem at 3.4
+    const h = this.heading, back = 1.2;   // ship-local x: the sail at 0.45, the mast at 0.3, the stem at 3.4
     this.rig.position.set(this.pos.x + Math.cos(h) * back, this.terrain.waterY + 0.3 + (this.ship.position.y - this.terrain.waterY) * 0.3, this.pos.z + Math.sin(h) * back);
     this.rig.rotation.set(0, -h - Math.PI / 2, 0);   // the rig's forward (-z) along the ship's heading
     this.rig.updateMatrixWorld();
@@ -899,7 +951,9 @@ export class World {
     this.scene.add(this.ring);
 
     // beacons: one per second of session, left along the explorer's path
-    this.beacons = new THREE.InstancedMesh(new THREE.SphereGeometry(0.32, 10, 8), new THREE.MeshBasicMaterial(), this.beaconMax);
+    // the wake: small floating lights on the water, additive so they glow against the sea and fade into the fog
+    this.beacons = new THREE.InstancedMesh(new THREE.SphereGeometry(0.32, 12, 6),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false }), this.beaconMax);
     this.beacons.count = 0;
     this.beacons.frustumCulled = false;
     this.beacons.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -1028,12 +1082,14 @@ export class World {
     const hullG = new THREE.ExtrudeGeometry(sh, { depth: 0.9, bevelEnabled: true, bevelThickness: 0.35, bevelSize: 0.3, bevelSegments: 3, curveSegments: 10 });
     hullG.rotateX(-Math.PI / 2);
     hullG.translate(0, -0.75, 0);
+    const planks = this.planks = plankTexture();
     const wood = new THREE.MeshLambertMaterial({ color: 0x7a5434, emissive: 0x1e140c });
-    const hull = new THREE.Mesh(hullG, wood);
+    const hullWood = new THREE.MeshLambertMaterial({ color: planks ? 0xd9b899 : 0x7a5434, emissive: 0x1e140c, map: planks });
+    const hull = new THREE.Mesh(hullG, hullWood);
     const deckG = new THREE.ShapeGeometry(sh, 10);
     deckG.rotateX(-Math.PI / 2);
     deckG.translate(0, 0.17, 0);
-    const deck = new THREE.Mesh(deckG, new THREE.MeshLambertMaterial({ color: 0xb08a5c }));
+    const deck = new THREE.Mesh(deckG, new THREE.MeshLambertMaterial({ color: planks ? 0xffffff : 0xb08a5c, map: planks }));
     deck.scale.set(0.92, 1, 0.88);
     const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, MAST + 0.4, 8), wood);
     mast.position.set(0.3, MAST / 2, 0);
@@ -1050,7 +1106,11 @@ export class World {
     const bow = new THREE.Mesh(new THREE.ConeGeometry(0.06, 1.6, 6), wood);
     bow.rotation.z = -Math.PI / 2 - 0.35;
     bow.position.set(3.6, 0.55, 0);
-    g.add(hull, deck, mast, spar, this.sail, bow);
+    // gunwale: a rounded rail along the hull's top edge, so the ship frames the view from the deck
+    const rim = sh.getPoints(24).map(p => new THREE.Vector3(p.x, 0.52, -p.y));
+    const rail = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rim, true), 120, 0.06, 6, true),
+      new THREE.MeshLambertMaterial({ color: 0x4a3322, emissive: 0x120c07 }));
+    g.add(hull, deck, rail, mast, spar, this.sail, bow);
     // parts that morph in with the tradition of the sea (scaled from 0 to 1 when it changes)
     const dark = new THREE.MeshLambertMaterial({ color: 0x3a2a1e }), paint = new THREE.MeshLambertMaterial({ color: 0xf1ede4 }), ink = new THREE.MeshBasicMaterial({ color: 0x111111 });
     const dragon = new THREE.Group();                                         // Norse: a carved dragon head on a high stem
@@ -1094,7 +1154,7 @@ export class World {
       band.visible = false; this.sailBands.add(band);
     }
     this.sail.add(this.sailBands);
-    this.hullMat = wood;
+    this.hullMat = hullWood;
     g.visible = false;
     this.ship = g;
     this.scene.add(g);
@@ -1116,7 +1176,10 @@ export class World {
     const sailC = this.tmpC.set(SAIL_COLOR[name ?? "calm"]);
     const sm = this.sail.material as THREE.MeshLambertMaterial;
     sm.color.lerp(sailC, k);
-    this.hullMat.color.lerp(this.tmpC2.set(this.myth?.culture === "inuit" ? 0xb79a72 : name === "low_mood" ? 0x5e4a38 : 0x7a5434), k);
+    // the hull colour multiplies the planking; an Inuit sea gets a seal-skin hull (umiak), so no planks
+    const skin = this.myth?.culture === "inuit";
+    if (this.planks && (this.hullMat.map === null) !== skin) { this.hullMat.map = skin ? null : this.planks; this.hullMat.needsUpdate = true; }
+    this.hullMat.color.lerp(this.tmpC2.set(skin ? 0xb79a72 : !this.planks ? (name === "low_mood" ? 0x5e4a38 : 0x7a5434) : name === "low_mood" ? 0x9a8470 : 0xd9b899), k);
     const cul = this.myth?.culture ?? null;
     const want: Record<string, boolean> = { norse: cul === "norse", polynesian: cul === "polynesian", junk: cul === "chinese" || cul === "japanese",
       greek: cul === "greek", egyptian: cul === "egyptian" };
@@ -1823,8 +1886,8 @@ export class World {
     }
     if (!ok) return false;
     if (!this.rockGeo) {
-      this.rockGeo = new THREE.IcosahedronGeometry(1, 0);
-      this.rockMat = new THREE.MeshLambertMaterial({ color: 0x5d6166, flatShading: true });
+      this.rockGeo = rockGeometry();
+      this.rockMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     }
     const g = new THREE.Group();
     const n = 3 + Math.floor(Math.random() * 3);
@@ -2164,10 +2227,10 @@ export class World {
     if (!this.ok) return;
     const i = this.beaconCount % this.beaconMax;
     // the wake of the voyage: small floating lights, coloured by mood, larger when energy was higher
-    const k = 0.6 + 0.8 * (clamp(a, -1, 1) + 1) / 2;
+    const k = 0.45 + 0.6 * (clamp(a, -1, 1) + 1) / 2;
     const gy = this.terrain.surface(this.pos.x, this.pos.z);
-    this.dummy.position.set(this.pos.x, gy + 0.3 * k, this.pos.z);
-    this.dummy.scale.set(k, k, k);
+    this.dummy.position.set(this.pos.x, gy + 0.06, this.pos.z);
+    this.dummy.scale.set(k, 0.3 * k, k);   // a flat glowing disc riding the water
     this.dummy.updateMatrix();
     this.beacons.setMatrixAt(i, this.dummy.matrix);
     this.beacons.setColorAt(i, paletteAt(v, a)[4]);
