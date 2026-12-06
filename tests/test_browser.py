@@ -52,7 +52,7 @@ def shot(page, name):
 # therefore clicked with dispatch_event (same handlers, no pointer-actionability wait).
 def new_page(browser, errors, **kw):
     page = browser.new_page(**kw)
-    page.add_init_script("try { localStorage.setItem('emotif.sidePanel', 'true'); if (!localStorage.getItem('emotif.simMontage')) localStorage.setItem('emotif.simMontage', '\"lab8\"') } catch (e) {}")   # tests use the side panel and the 8-channel practice layout
+    page.add_init_script("try { localStorage.setItem('emotif.sidePanel', 'true'); if (!localStorage.getItem('emotif.simMontage')) localStorage.setItem('emotif.simMontage', '\"lab8\"'); if (!localStorage.getItem('emotif.voyage')) localStorage.setItem('emotif.voyage', 'false') } catch (e) {}")   # tests use the side panel and the 8-channel practice layout
     page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
     page.route("**/fonts.googleapis.com/**", lambda r: r.abort())
@@ -478,7 +478,7 @@ def check_mind_control(page):
     page.evaluate("window.emotif.mind.update = () => ({ level: 0, command: null, holdFor: 0, held: false })")
     page.evaluate("(() => { const w = window.emotif.world; w.lit.has = () => true; })()")
     wait(page, "window.emotif.world.helm === 'port'", 15, "helm selector sweeps to port")
-    assert not page.is_hidden("#helm")
+    wait(page, "!document.getElementById('helm').hidden", 3, "helm shown on the HUD")
     h0 = page.evaluate("window.emotif.world.heading")
     page.evaluate("window.emotif.mind.update = () => ({ level: 1.2, command: 'focus', holdFor: 2, held: false })")
     wait(page, "window.emotif.world.helmUntil > window.emotif.world.time", 5, "focus takes the course")
@@ -562,8 +562,21 @@ def check_voyage(browser, errors, port):
     page.click("#labBtn")
     wait(page, "!document.body.classList.contains('voyage')", 3, "Lab leaves the voyage shell")
     assert page.is_visible(".sidebar")
+    # yoked sham: real sessions are recorded; a replayed trace then drives the helm, the personal state and the world
+    assert page.evaluate("window.emotif.yoke.recorded") > 8, "the real session was recorded for yoking"
+    page.evaluate("""(() => { const s = { v: -0.6, a: 0.7, cmd: 'focus', lvl: 1.2, st: 'stress', live: true, calm: 0.1 };
+      window.emotif.yoke.load({ kind: 'emotif-yoke', version: 1, hop: 0.25, recorded: 'test', samples: Array(40).fill(s) }); })()""")
+    page.click("#dirMode button[data-v='yoked']")
+    wait(page, "window.emotif.director.mode === 'yoked'", 3, "yoked sham selected")
+    wait(page, """(() => { const e = window.emotif, w = e.world;
+      return w.control.command === 'focus' && w.brainState === 'stress' && w.calmP === 0.1 && Math.abs(e.director.env.v + 0.6) < 0.15; })()""",
+         15, "yoked: the replayed control, state and affect drive the world")
+    page.set_input_files("#yokeFile", files=[{"name": "bad.json", "mimeType": "application/json", "buffer": b'{"kind": "other"}'}])
+    wait(page, "!document.getElementById('yokeErr').hidden && document.getElementById('yokeErr').textContent.includes('not an Emotif')", 3, "bad trace refused")
+    page.click("#dirMode button[data-v='mirror']")
+    wait(page, "window.emotif.director.mode === 'mirror' && document.getElementById('yokeErr').hidden", 3, "back to mirror")
     page.close()
-    print("voyage OK: start screen, no chrome, deck view looks around, V toggles view, Lab returns")
+    print("voyage OK: start screen, no chrome, deck view looks around, V toggles view, Lab returns, yoked sham replays a trace")
 
 
 def run_without_server(browser, errors):

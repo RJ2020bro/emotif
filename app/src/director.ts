@@ -2,7 +2,8 @@
 //   mirror  the world shows the decoded state (biofeedback)
 //   guide   the world shows the decoded state pulled toward a target state (closed-loop regulation)
 //   sham    the world follows a pre-generated trajectory unrelated to the brain (control condition)
-export type DirectorMode = "mirror" | "guide" | "sham";
+//   yoked   the world replays an earlier real session's decoded trace (yoke.ts): a sham with real pacing
+export type DirectorMode = "mirror" | "guide" | "sham" | "yoked";
 export type VA = { v: number; a: number };
 
 export const TARGETS: Record<string, { label: string; va: VA }> = {
@@ -31,6 +32,8 @@ export class Director {
   maxRate = 0.25;             // state units per second
   env: VA = { v: 0, a: 0 };
   shamSeed = 1;
+  /** Replayed affect for yoked mode, set once per window by the app; null (no trace) falls back to the random sham. */
+  yoked: VA | null = null;
   private sham: VA = { v: 0, a: 0 };
   private rand = mulberry32(1);
   private gaussSpare: number | null = null;
@@ -46,12 +49,14 @@ export class Director {
   }
 
   update(dt: number, decoded: VA | null): VA {
+    if (!(dt > 0)) return this.env;   // zero, negative or NaN steps would poison the sham process (sqrt) for the session
     // Ornstein-Uhlenbeck sham process advances regardless of mode so switching is seamless
     const th = 0.05, sg = 0.35;
     this.sham.v = Math.max(-1, Math.min(1, this.sham.v - th * this.sham.v * dt + sg * Math.sqrt(dt) * this.gauss()));
     this.sham.a = Math.max(-1, Math.min(1, this.sham.a - th * this.sham.a * dt + sg * Math.sqrt(dt) * this.gauss()));
     let want: VA;
     if (this.mode === "sham") want = this.sham;
+    else if (this.mode === "yoked") want = this.yoked ?? this.sham;
     else if (!decoded) want = { v: 0, a: 0 };
     else if (this.mode === "guide") want = { v: decoded.v + this.gain * (this.target.v - decoded.v), a: decoded.a + this.gain * (this.target.a - decoded.a) };
     else want = decoded;

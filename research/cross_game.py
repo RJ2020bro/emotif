@@ -36,11 +36,27 @@ SPLITS = {   # target: [(train games, test games), ...]
 }
 
 
+MARGIN = 0.05   # equivalence margin around chance AUC (0.45 to 0.55), set before looking at the results
+
+
+def person_stats(per_subject, n_boot=10000, seed=0):
+    """Per-person AUC (mean of the two split directions), a bootstrap 95 % CI over people, a t-test against 0.5 and
+    a TOST equivalence test that the mean lies within 0.5 +- MARGIN (a null result needs this to be called 'at chance')."""
+    from scipy import stats
+    v = np.array([np.mean(a) for a in per_subject.values()])
+    rng = np.random.default_rng(seed)
+    boots = rng.choice(v, size=(n_boot, len(v)), replace=True).mean(1)
+    t_lo = stats.ttest_1samp(v, 0.5 - MARGIN, alternative="greater").pvalue
+    t_hi = stats.ttest_1samp(v, 0.5 + MARGIN, alternative="less").pvalue
+    return {"n": int(len(v)), "mean": float(v.mean()), "ci95": [float(np.percentile(boots, 2.5)), float(np.percentile(boots, 97.5))],
+            "p_vs_chance": float(stats.ttest_1samp(v, 0.5).pvalue), "p_tost": float(max(t_lo, t_hi)), "margin": MARGIN}
+
+
 def game_of(groups):
     return np.array([int(g.split("/")[1]) % 4 for g in groups])
 
 
-def run(d, y, model, train_games, test_games):
+def run(d, y, model, train_games, test_games, per_subject=None):
     game = game_of(d["group"])
     pred, truth, score = [], [], []
     for s in np.unique(d["subject"]):
@@ -53,6 +69,9 @@ def run(d, y, model, train_games, test_games):
         clf = make(model).fit(Xtr, y[tr])
         pred.append(clf.predict(Xte)); truth.append(y[te])
         score.append(clf.predict_proba(Xte)[:, list(clf.classes_).index(1.0)])
+        if per_subject is not None and len(np.unique(y[te])) == 2:
+            from sklearn.metrics import roc_auc_score
+            per_subject.setdefault(str(s), []).append(float(roc_auc_score(y[te], score[-1])))
     p, t, sc = np.concatenate(pred), np.concatenate(truth), np.concatenate(score)
     from sklearn.metrics import roc_auc_score
     # balanced accuracy needs the decision threshold to carry over; AUC asks only whether the decoder ranks the
@@ -73,10 +92,14 @@ def main(argv=None):
         y = d["y_" + t]
         res[t] = {}
         for m in a.models.split(","):
-            w = np.array([run(d, y, m, tr, tr) for tr, _ in splits]).mean(0)     # same games, new people
-            c = np.array([run(d, y, m, tr, te) for tr, te in splits]).mean(0)    # other games, new people
-            res[t][m] = {"within_bacc": float(w[0]), "within_auc": float(w[1]), "cross_bacc": float(c[0]), "cross_auc": float(c[1])}
-            print(f"{t:8s} {m:4s} within-game bacc {w[0]:.3f} AUC {w[1]:.3f} | cross-game bacc {c[0]:.3f} AUC {c[1]:.3f}", flush=True)
+            ps_w, ps_c = {}, {}
+            w = np.array([run(d, y, m, tr, tr, ps_w) for tr, _ in splits]).mean(0)     # same games, new people
+            c = np.array([run(d, y, m, tr, te, ps_c) for tr, te in splits]).mean(0)    # other games, new people
+            res[t][m] = {"within_bacc": float(w[0]), "within_auc": float(w[1]), "cross_bacc": float(c[0]), "cross_auc": float(c[1]),
+                         "within_people": person_stats(ps_w), "cross_people": person_stats(ps_c)}
+            cp = res[t][m]["cross_people"]
+            print(f"{t:8s} {m:4s} within-game bacc {w[0]:.3f} AUC {w[1]:.3f} | cross-game bacc {c[0]:.3f} AUC {c[1]:.3f} "
+                  f"| per-person cross AUC {cp['mean']:.3f} [{cp['ci95'][0]:.3f}, {cp['ci95'][1]:.3f}], equivalent to chance (±{MARGIN}): p = {cp['p_tost']:.4f}", flush=True)
     with open(os.path.join(a.out, "cross_game.json"), "w") as f:
         json.dump(res, f, indent=1)
 

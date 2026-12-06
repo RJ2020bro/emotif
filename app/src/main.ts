@@ -9,6 +9,7 @@ import { CortexSource } from "./cortex";
 import { STATES, STATE_LABEL, calibrateStates, validateStates, type PersonalStates, type StateWindow } from "./states";
 import { CheckinAccumulator, MIN_DAYS, trends, type CheckinEntry } from "./checkin";
 import { AlphaControl } from "./interact";
+import { Yoke, parseTrace, type YokeSample } from "./yoke";
 import { Simulator, CsvPlayback, MuseBluetooth, OpenBciSerial, SIM_MONTAGES, simBlockFor, type Source, type SourceSink, type SimMode } from "./sources";
 import { IntentDetector, median } from "./intent";
 import { ProtocolRunner, PROTOCOLS, samClass, type RunResult, type Protocol } from "./protocol";
@@ -132,6 +133,7 @@ class App {
   muse = new MuseBluetooth();
   checkinAcc: CheckinAccumulator | null = null;
   mind = new AlphaControl();
+  yoke = new Yoke(0.25);   // yoked sham: records real sessions, replays one in place of the brain
   brainSeeded = false;
   checkinDone: CheckinAccumulator | null = null;
   cyton = new OpenBciSerial();
@@ -180,6 +182,7 @@ class App {
     this.engine.settings = { ...this.engine.settings, ...saved, cleaning: { ...this.engine.settings.cleaning, ...(saved.cleaning ?? {}) } };
     try { this.engine.setArtifactModel(artifactModel); } catch { this.engine.setArtifactModel(null); }
     this.buildShell();
+    try { const t = store.get<unknown>("yokeTrace", null); if (t) this.yoke.load(parseTrace(t)); } catch { /* damaged stored trace: ignore */ }
     this.world.reducedMotion = store.get("reducedMotion", window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
     if (!this.world.init()) {
       document.querySelectorAll(".viewport").forEach(v => v.append(h("div", { class: "nogl" }, "This browser can't run WebGL, so the 3-D world is off. Decoding, charts and arm control still work.")));
@@ -236,10 +239,13 @@ class App {
     window.addEventListener("keydown", e => {
       if (e.key === "Escape" && this.arm.enabled) this.estop();
       else if (e.key === "Escape" && !$("welcome").hidden) this.showWelcome(false);
-      else if ((e.key === "v" || e.key === "V") && this.view === "live" && !e.ctrlKey && !e.metaKey && !e.altKey
-        && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement)) this.setDeck(this.world.viewMode !== "deck");
-      else if ((e.key === "f" || e.key === "F") && this.view === "live" && !e.ctrlKey && !e.metaKey && !e.altKey
-        && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement)) this.toggleFullscreen();
+      else if (this.view === "live" && !e.ctrlKey && !e.metaKey && !e.altKey
+        && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement)) {
+        const k = e.key.toLowerCase();
+        if (k === "v") this.setDeck(this.world.viewMode !== "deck");
+        else if (k === "f") this.toggleFullscreen();
+        else if (k === "l") this.toggleLogbook();
+      }
     });
     document.addEventListener("fullscreenchange", () => { $("fsBtn").textContent = document.fullscreenElement ? "Exit full screen" : "Full screen"; });
   }
@@ -384,6 +390,44 @@ class App {
         h("b", {}, `${s.seconds} s`)));
     }
   }
+  /** Switches the world to the stored trace (or this session's recording); false when there is nothing to replay. */
+  startYoke(): boolean {
+    if (!this.yoke.trace) this.keepYoke(false);
+    const t = this.yoke.trace;
+    if (!t) return false;
+    this.yoke.rewind();
+    this.marker("yoke", { recorded: t.recorded, samples: t.samples.length, hop: t.hop });
+    return true;
+  }
+
+  /** Keeps what has been recorded from real sessions as the sham trace (stored in this browser). */
+  keepYoke(report = true) {
+    const t = this.yoke.snapshot();
+    if (!t) { if (report) this.showErr("yokeErr", "Sail a real session for at least a few seconds first."); return; }
+    this.yoke.load(t);
+    store.set("yokeTrace", t);
+    if (report) this.showErr("yokeErr", "");
+  }
+
+  exportYoke() {
+    const t = this.yoke.trace ?? this.yoke.snapshot();
+    if (!t) { this.showErr("yokeErr", "Nothing to export yet."); return; }
+    download(`emotif-yoke-${t.recorded.slice(0, 16).replace(/[:T]/g, "-")}.json`, JSON.stringify(t), "application/json");
+  }
+
+  async importYoke(e: Event) {
+    const inp = e.target as HTMLInputElement, f = inp.files?.[0];
+    inp.value = "";
+    if (!f) return;
+    try {
+      if (f.size > 8e6) throw new Error("file too large");
+      const t = parseTrace(JSON.parse(await f.text()));
+      this.yoke.load(t);
+      store.set("yokeTrace", t);
+      this.showErr("yokeErr", "");
+    } catch (err) { this.showErr("yokeErr", `Couldn't load the trace: ${(err as Error).message}`); }
+  }
+
   exportLogbook() {
     const rows = [["stage", "state", "sea", "tradition", "seconds_to_regulate", "level", "breathing_guide", "session_time_s"]];
     this.world.stages.forEach((s, i) => rows.push([String(i + 1), s.realm, `"${s.title.replace(/"/g, '""')}"`, s.culture, String(s.seconds), String(s.level), s.breath ? "1" : "0", s.t.toFixed(1)]));
@@ -528,13 +572,26 @@ class App {
             h("canvas", { class: "plot", id: "circ", role: "img", "aria-label": "Mood map: left to right is unpleasant to pleasant, bottom to top is low to high energy" }),
             h("p", { class: "note", id: "circNote" }, "Dot: your decoded mood. Diamond: what the world is showing.")),
           h("section", { class: "panel" }, h("div", { class: "panel-h" }, title("h2", "How the world responds", "director mode")),
-            seg("dirMode", [["mirror", "Mirror me"], ["guide", "Guide me"], ["sham", "Random"]], "mirror", v => {
+            seg("dirMode", [["mirror", "Mirror me"], ["guide", "Guide me"], ["sham", "Random"], ["yoked", "Yoked sham"]], "mirror", v => {
+              this.showErr("yokeErr", "");
+              if (v === "yoked" && !this.startYoke()) {
+                setSeg("dirMode", this.uiDirector.mode);
+                this.showErr("yokeErr", "No trace yet: sail a real session first (Mirror me or Guide me), or import a trace.");
+                return;
+              }
               this.uiDirector.mode = v as DirectorMode;
               if (!this.protocolActive) this.director.mode = this.uiDirector.mode;
               this.marker("director_mode", v);
             }),
             h("div", { class: "row" }, h("label", { class: "field" }, "Guide toward", target)),
-            h("p", { class: "note", id: "dirNote" }, "Mirror me: the world shows your decoded mood.")),
+            h("p", { class: "note", id: "dirNote" }, "Mirror me: the world shows your decoded mood."),
+            h("div", { class: "row" },
+              h("button", { class: "btn small", type: "button", onclick: () => this.keepYoke() }, "Use this session as the sham"),
+              h("button", { class: "btn small", type: "button", onclick: () => this.exportYoke() }, "Export trace"),
+              h("label", { class: "btn small", for: "yokeFile" }, "Import trace…"),
+              h("input", { type: "file", id: "yokeFile", accept: ".json,application/json", hidden: true, onchange: e => void this.importYoke(e) })),
+            h("p", { class: "note", id: "yokeNote" }, ""),
+            h("p", { class: "err", id: "yokeErr", hidden: true })),
           this.worldPanel(),
           h("p", { class: "fold-label" }, "Details"),
           fold("Mood over time", "valence and arousal, last 2 minutes",
@@ -1339,11 +1396,15 @@ class App {
   }
 
   onWindow(ev: WindowEvent) {
+    let y: YokeSample | null = null;
     this.world.setOpenSea(!ev.calibrated);   // open sea during the baseline; the world rises when it ends
     if (!ev.calibrated) this.brainSeeded = false;
     else if (!this.brainSeeded) { this.brainSeeded = true; this.seedWorldFromBrain(ev); }
     if (ev.calibrated) {
-      const st = this.mind.update(ev.features, ev.reject || !!ev.out?.faceHold, 0.25);
+      const st0 = this.mind.update(ev.features, ev.reject || !!ev.out?.faceHold, 0.25);
+      y = this.director.mode === "yoked" ? this.yoke.next() : null;
+      if (y) this.director.yoked = { v: y.v, a: y.a };
+      const st = y ? { level: y.lvl, command: y.cmd, held: false } : st0;   // yoked: the replayed control, shown as the participant's own
       this.world.setControl(st.command, st.level);
       const hud = $("mindHud");
       hud.hidden = !this.world.interactive;
@@ -1422,14 +1483,20 @@ class App {
       $("extraText").hidden = !extras.length;
       // extra heads report the expected class value (-1..1); shown as 0-100 % toward the head's positive class
       $("extraText").textContent = extras.map(([k, x]) => `${k[0].toUpperCase()}${k.slice(1).replace(/_/g, " ")} ${Math.round((x + 1) * 50)} %`).join(" · ") + (extras.length ? " (experimental)" : "");
-      $("subText").textContent = `Decoder: ${o.source === "model" ? this.models.find(m => m.id === this.modelId)?.name ?? "model" : "neuro-markers"} · World: ${{ mirror: "mirrors you", guide: "guides you", sham: "random (control)" }[this.director.mode] ?? this.director.mode}`;
+      $("subText").textContent = `Decoder: ${o.source === "model" ? this.models.find(m => m.id === this.modelId)?.name ?? "model" : "neuro-markers"} · World: ${{ mirror: "mirrors you", guide: "guides you", sham: "random (control)", yoked: "yoked sham (control)" }[this.director.mode] ?? this.director.mode}`;
       $("srcChip").textContent = o.source === "model" ? "decoder: model" : "decoder: markers";
       if (this.recording) this.link.send({ type: "affect", v: o.v, a: o.a, conf: o.conf, label: emotionWord(o.v, o.a), quality: ev.quality });
       const sts = Object.entries(o.states ?? {});
       $("statesText").hidden = !sts.length;
       $("statesText").textContent = sts.length ? "You: " + sts.sort((a, b) => b[1] - a[1]).map(([k, p]) => `${STATE_LABEL[k as keyof typeof STATE_LABEL] ?? k} ${Math.round(p * 100)} %`).join(" · ") : "";
       const top = sts.length ? sts.reduce((a, b) => (b[1] > a[1] ? b : a)) : null;
-      this.world.setBrainState(top && top[1] > 0.35 ? top[0] : null, !!top, o.states?.calm ?? null);
+      const shown = top && top[1] > 0.35 ? top[0] : null;
+      if (y) this.world.setBrainState(y.st, y.live, y.calm);
+      else {
+        this.world.setBrainState(shown, !!top, o.states?.calm ?? null);
+        if (ev.calibrated && (this.director.mode === "mirror" || this.director.mode === "guide"))
+          this.yoke.record({ v: o.v, a: o.a, cmd: this.mind.command, lvl: this.mind.level, st: shown, live: !!top, calm: o.states?.calm ?? null });
+      }
       if (top) {   // with a personal-state model the headline is the decoded state, and the chapter it has opened
         $("word").textContent = STATE_LABEL[top[0] as keyof typeof STATE_LABEL] ?? top[0];
         $("word").style.color = { calm: "#5fc2b0", stress: "#ef8a5c", anxiety: "#c3c9cf", anger: "#ff6a4a", low_mood: "#8fa6c4", drowsy: "#a9b4ff" }[top[0]] ?? "";
@@ -2201,7 +2268,7 @@ class App {
   loop() {
     let last = performance.now(), chartAcc = 0;
     const frame = (t: number) => {
-      const dt = Math.min(0.25, (t - last) / 1000);
+      const dt = Math.max(0, Math.min(0.25, (t - last) / 1000));   // the first rAF stamp can precede performance.now()
       last = t;
       const decoded = this.engine.last ? { v: this.engine.last.v, a: this.engine.last.a } : null;
       const env = this.director.update(dt, decoded);
@@ -2239,7 +2306,11 @@ class App {
     if (this.view === "live" && !document.body.classList.contains("immersive")) {
       drawCircumplex($("circ") as HTMLCanvasElement, this.trail, this.sourceKind === "sim" ? this.sim.cur : null,
         this.director.mode !== "mirror" ? this.director.env : null, this.director.mode === "guide" ? this.director.target : null);
-      $("dirNote").textContent = { mirror: "Mirror me: the world shows your decoded mood.", guide: "Guide me: the world leans toward the target mood, nudging you there.", sham: "Random: the world follows a random path that ignores the brain (the sham control condition)." }[this.director.mode];
+      const dn = { mirror: "Mirror me: the world shows your decoded mood.", guide: "Guide me: the world leans toward the target mood, nudging you there.", sham: "Random: the world follows a random path that ignores the brain (the sham control condition).",
+        yoked: `Yoked sham: the world, helm and stages replay a real session (${mmss(this.yoke.seconds)}, looping). This brain has no effect.` }[this.director.mode];
+      if ($("dirNote").textContent !== dn) $("dirNote").textContent = dn;
+      const yn = `Recorded from real sessions: ${mmss(this.yoke.recorded * this.yoke.hop)}${this.yoke.trace ? ` · sham trace: ${mmss(this.yoke.seconds)}` : " · no sham trace"}`;
+      if ($("yokeNote").textContent !== yn) $("yokeNote").textContent = yn;
       if (ev && this.engine.C) {
         const vals = ev.zde ? ev.zde.map(z => (z ? z[this.bandView] : null)) : this.engine.channels.map(() => null);
         drawTopomap($("topo") as HTMLCanvasElement, this.engine.channels, vals, this.engine.channels.map((_, i) => status(i)));

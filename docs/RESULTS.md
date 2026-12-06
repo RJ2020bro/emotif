@@ -198,12 +198,25 @@ GAMEEMO gives every person the same four games, each with one fixed label (a 2×
 | Arousal | MLP | 0.728 / 0.798 | 0.506 / 0.510 |
 | Arousal | Gradient-boosted trees | 0.689 / 0.757 | 0.495 / 0.489 |
 
+**Per person** (28 people; AUC averaged over both split directions; bootstrap 95 % CI over people; TOST equivalence to chance within ±0.05, margin set before the run):
+
+| Target | Model | Same games: AUC [95 % CI], p vs 0.5 | Other games: AUC [95 % CI], p vs 0.5 | Equivalent to chance (TOST p) |
+|---|---|---|---|---|
+| Valence | Logistic regression | 0.630 [0.601, 0.658], 3e-9 | 0.499 [0.474, 0.524], 0.97 | yes (0.0003) |
+| Valence | MLP | 0.791 [0.771, 0.812], 4e-21 | 0.477 [0.449, 0.506], 0.15 | yes (0.040) |
+| Valence | Gradient-boosted trees | 0.771 [0.751, 0.791], 1e-20 | 0.474 [0.440, 0.506], 0.15 | not shown (0.084) |
+| Arousal | Logistic regression | 0.608 [0.575, 0.642], 1e-6 | 0.505 [0.473, 0.538], 0.77 | yes (0.007) |
+| Arousal | MLP | 0.798 [0.778, 0.818], 6e-22 | 0.512 [0.475, 0.549], 0.55 | yes (0.027) |
+| Arousal | Gradient-boosted trees | 0.756 [0.734, 0.777], 6e-19 | 0.488 [0.453, 0.523], 0.52 | yes (0.024) |
+
+Every within-game lower bound (≥ 0.575) is above every cross-game upper bound (≤ 0.549). No cross-game AUC differs from chance. Equivalence holds for 5 of 6 uncorrected and 2 of 6 after Holm correction; the valence trees miss it because their interval reaches *below* chance (0.440), not above.
+
 - **Every decoder falls to chance across games.** On GAMEEMO, "emotion" decoding out-of-person is game recognition, for linear and nonlinear models alike, even after the face is removed. This is the block-design confound described for EEG image decoding by Li et al. (2021), here shown for consumer-EEG emotion.
 - **Bigger models look better and are worse.** A model search over the full 4-game LOSO (`model_search.py`) found an MLP at 0.667 valence (face R² 0.057) against 0.569 for the deployed logistic regression, but the cross-game test shows the gain is better game recognition. Removing each recording's mean drops the linear models to exactly 0.500 while trees still score 0.684, consistent with game-specific dynamics rather than a sustained state. No model was deployed from this search.
 - **What this means for Emotif:** the shipped GAMEEMO decoder can't be claimed to read emotion; it is a demonstration. The defensible path is per-person calibration validated across *different tasks for the same state*. The app's personal-state model already holds out one whole task block at a time with a permutation test (`app/src/states.ts`), which is exactly this test when each state is calibrated with different tasks, as in Session 1 of the study.
 - **What this means for the field:** consumer-EEG emotion benchmarks with one fixed stimulus per label can't separate emotion from stimulus. A cross-stimulus split should be the minimum standard.
 
-Limits: one dataset; four games, so each cross-game test has one game per class; brain-only features only (the face-inclusive decoders were not re-tested here); no permutation test on the cross-game numbers (they sit at chance, so the claim is a null).
+Limits: one dataset; four games, so each cross-game test has one game per class; brain-only features only (the face-inclusive decoders were not re-tested here); equivalence is shown for most but not all models after correction, so the claim is "no transfer above chance, bounded at AUC ≤ 0.55", not "exactly chance".
 
 ## 4. Models (`train.py`, `research/benchmark.py` → `results/muse_mental/`)
 

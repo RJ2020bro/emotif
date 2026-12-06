@@ -2377,7 +2377,7 @@ export class World {
   }
 
   private frame(t: number) {
-    const dt = Math.min(0.25, (t - this.last) / 1000);
+    const dt = Math.max(0, Math.min(0.25, (t - this.last) / 1000));
     this.last = t;
     const motion = this.reducedMotion ? 0.3 : 1;
     this.time += dt * motion;
