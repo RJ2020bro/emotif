@@ -446,13 +446,22 @@ def check_mind_control(page):
     page.evaluate("window.emotif.mind.update = () => ({ level: -1.2, command: 'relax', holdFor: 2, held: false })")
     wait(page, "window.emotif.world.calmProgress >= 0.1", 20, "relaxing calms the sea")
     page.evaluate("(() => { const w = window.emotif.world; clearInterval(w.setMoodHold); w.setMoodHold = setInterval(() => { w.target = { v: 0.6, a: -0.3 }; w.cur = { v: 0.6, a: -0.3 }; }, 50); })()")
-    wait(page, "window.emotif.world.stageInfo && window.emotif.world.stageInfo.phase === 'gate'", 60, "sustained calm opens the sea gate")
+    try:
+        wait(page, "window.emotif.world.stageInfo && window.emotif.world.stageInfo.phase === 'gate'", 60, "sustained calm opens the sea gate")
+    except AssertionError:
+        print("stage state:", page.evaluate("""(() => { const w = window.emotif.world, e = window.emotif.engine; return JSON.stringify({ stage: w.stageInfo, meter: w.calmMeter, bar: w.calmBar,
+          cur: w.cur, live: w.statesLive, calmP: w.calmP, land: w.landRisen, cal: e.calibrated, game: w.gameOn, ship: w.shipMode, inter: w.interactive, realm: w.realmName }); })()"""))
+        raise
     time.sleep(1.5)
     shot(page, "world_stage_gate")
     wait(page, "window.emotif.world.stages.length >= 1", 60, "the ship sails through the gate")
     st = page.evaluate("window.emotif.world.stages[0]")
     assert st["title"] == "The Strait of Scylla" and st["seconds"] > 5, st
     assert page.evaluate("window.emotif.world.realm.name") == "calm", "a calm haven follows the stage"
+    page.click("#logBtn")
+    wait(page, "document.querySelectorAll('#lbList li').length === 1 && document.getElementById('lbSummary').textContent.includes('1 cleared')", 5, "logbook lists the cleared stage")
+    assert "Scylla" in page.text_content("#lbList")
+    page.click("#logBtn")
     # brain-only lantern: focus near an unlit monument kindles it, relaxing sends the flame
     page.evaluate("window.emotif.mind.update = () => ({ level: 0, command: null, holdFor: 0, held: false })")
     page.evaluate("""(() => { const w = window.emotif.world; w.nextHazardAt = 1e9;

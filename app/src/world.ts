@@ -1729,7 +1729,7 @@ export class World {
   get calmLevel(): number { return Math.round((this.calmBar - 0.25) / 0.05) + 1; }
   private gateMats: THREE.Material[] = [];
   /** Cleared stages: seconds from entering to sailing out, and whether the breathing guide was shown. */
-  stages: { realm: RealmName; title: string; seconds: number; breath: boolean; t: number }[] = [];
+  stages: { realm: RealmName; title: string; culture: Culture; seconds: number; breath: boolean; level: number; t: number }[] = [];
   get stageInfo(): { title: string; ref: string; realm: RealmName; phase: "storm" | "gate"; progress: number; breathe: boolean; seconds: number; level: number } | null {
     const S = this.stage;
     return S ? { title: S.title, ref: S.ref, realm: S.realm, phase: S.phase, progress: this.calmMeter, breathe: S.breathe && S.phase === "storm", seconds: this.time - S.start, level: this.calmLevel } : null;
@@ -1971,7 +1971,7 @@ export class World {
     this.stage = null; this.regFrom = null;
     if (!cleared) { this.calmMeter = 0; return; }
     const P = this.pos, secs = Math.round(this.time - S.start);
-    this.stages.push({ realm: S.realm, title: S.title, seconds: secs, breath: S.breathed, t: this.time });
+    this.stages.push({ realm: S.realm, title: S.title, culture: S.culture, seconds: secs, breath: S.breathed, level: this.calmLevel, t: this.time });
     if (secs < 40 && !S.breathed) this.calmBar = Math.min(0.55, this.calmBar + 0.05);
     else if (secs > 90 || S.breathed) this.calmBar = Math.max(0.25, this.calmBar - 0.05);
     this.recoveries.push({ realm: S.realm, seconds: secs, t: this.time });

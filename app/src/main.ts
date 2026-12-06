@@ -191,6 +191,7 @@ class App {
         const said: Record<string, string> = { dodge: "Steered clear", hit: "Hit the rocks", calm: "Calmer", lift: "Lantern lit", place: "Beacon lit",
           helm: "Course changed", sail: "Sail shortened", stage: "A storm holds the ship. Calm your mind to leave.", cleared: "Stage cleared" };
         this.announcer?.say(`mind:${type}`, said[type] ?? "", 2);
+        if (type === "cleared" && !$("logbook").hidden) this.renderLogbook();
       };
       ($("worldExplore") as HTMLInputElement).checked = this.world.explore;
       this.world.breathEl = $("breathDot");
@@ -307,6 +308,51 @@ class App {
     if (v === "method") this.renderMethod();
   }
 
+  // ---------------------------------------------------------------- the logbook: regulation as data
+  toggleLogbook(open = $("logbook").hidden) {
+    $("logbook").hidden = !open;
+    $("logBtn").setAttribute("aria-expanded", String(open));
+    if (open) this.renderLogbook();
+  }
+  /** Every stage cleared this voyage: seconds to regulate (stage entered → sailed out), level, breathing guide. The
+   * chart is the learning curve a judge can see; the CSV is the data. */
+  renderLogbook() {
+    const S = this.world.stages, list = $("lbList"), chart = $("lbChart");
+    list.replaceChildren();
+    if (!S.length) {
+      $("lbSummary").textContent = "No storms cleared yet";
+      chart.replaceChildren(h("p", { class: "lb-empty" }, "When a storm holds the ship, settle your mind until the gate opens. Each one you clear is logged here."));
+      ($("lbCsv") as HTMLButtonElement).disabled = true;
+      return;
+    }
+    ($("lbCsv") as HTMLButtonElement).disabled = false;
+    const secs = S.map(s => s.seconds), med = [...secs].sort((a, b) => a - b)[Math.floor(secs.length / 2)];
+    const first = secs[0], last = secs[secs.length - 1];
+    $("lbSummary").textContent = `${S.length} cleared · median ${med} s${S.length > 1 ? ` · first ${first} s → latest ${last} s` : ""}`;
+    // bar chart of seconds per stage, in order; bars where the breathing guide was needed are hatched
+    const W = 300, H = 92, pad = 18, max = Math.max(30, ...secs), bw = Math.min(28, (W - pad) / S.length - 4);
+    const bars = S.map((s, i) => {
+      const bh = Math.max(2, (s.seconds / max) * (H - 22)), x = pad + i * (bw + 4), y = H - 14 - bh;
+      return `<rect x="${x}" y="${y}" width="${bw}" height="${bh}" rx="2" fill="${s.breath ? "url(#lbHatch)" : "var(--accent, #2f6fd6)"}"><title>${s.title}: ${s.seconds} s${s.breath ? " (breathing guide)" : ""}</title></rect>`;
+    }).join("");
+    chart.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Seconds to regulate, stage by stage">
+      <defs><pattern id="lbHatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="#8fd0c8"/><line x1="0" y1="0" x2="0" y2="5" stroke="#3f8c84" stroke-width="2"/></pattern></defs>
+      <line x1="${pad}" y1="${H - 14}" x2="${W}" y2="${H - 14}" stroke="currentColor" stroke-opacity=".3"/>
+      <text x="0" y="10" font-size="9" fill="currentColor" opacity=".7">${max} s</text>${S.some(s => s.breath) ? `<rect x="${W - 92}" y="2" width="9" height="9" fill="url(#lbHatch)"/><text x="${W}" y="10" font-size="9" fill="currentColor" opacity=".7" text-anchor="end">breathing guide</text>` : ""}
+      <text x="${pad}" y="${H - 2}" font-size="9" fill="currentColor" opacity=".7">stage 1</text>
+      <text x="${W}" y="${H - 2}" font-size="9" fill="currentColor" opacity=".7" text-anchor="end">latest</text>${bars}</svg>`;
+    for (const [i, s] of S.entries()) {
+      list.append(h("li", {}, h("span", { class: "lb-n" }, String(i + 1)),
+        h("span", { class: "lb-t" }, s.title, h("small", {}, `${STATE_LABEL[s.realm as keyof typeof STATE_LABEL] ?? s.realm} · level ${s.level}${s.breath ? " · breathing guide" : ""}`)),
+        h("b", {}, `${s.seconds} s`)));
+    }
+  }
+  exportLogbook() {
+    const rows = [["stage", "state", "sea", "tradition", "seconds_to_regulate", "level", "breathing_guide", "session_time_s"]];
+    this.world.stages.forEach((s, i) => rows.push([String(i + 1), s.realm, `"${s.title.replace(/"/g, '""')}"`, s.culture, String(s.seconds), String(s.level), s.breath ? "1" : "0", s.t.toFixed(1)]));
+    download(`emotif-logbook-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.csv`, rows.map(r => r.join(",")).join("\n") + "\n", "text/csv");
+  }
+
   async toggleVR() {
     const err = await this.world.enterVR();
     if (err) this.setSourceStatus(err, "error");
@@ -393,6 +439,12 @@ class App {
             h("span", { class: "va", id: "extraText", hidden: true }, ""),
             h("span", { class: "va", id: "statesText", hidden: true }, ""),
             h("span", { class: "sub", id: "subText" }, "")),
+          h("section", { class: "logbook", id: "logbook", hidden: true, "aria-label": "Voyage logbook" },
+            h("div", { class: "lb-head" }, h("b", {}, "Logbook"), h("span", { id: "lbSummary" }, ""),
+              h("button", { class: "btn small", id: "lbCsv", onclick: () => this.exportLogbook() }, "CSV"),
+              h("button", { class: "btn small", "aria-label": "Close logbook", onclick: () => this.toggleLogbook(false) }, "×")),
+            h("div", { id: "lbChart" }),
+            h("ol", { class: "lb-list", id: "lbList" })),
           h("div", { class: "mind-hud", id: "mindHud", hidden: true, role: "status" },
             h("span", { class: "mind-label", id: "mindLabel" }, "Relax"),
             h("div", { class: "mind-bar", title: "Your focus level. Cross a marker and hold for a second to act." }, h("i", { id: "mindNeg" }), h("i", { id: "mindPos" }), h("b", { class: "tick neg" }), h("b", { class: "tick pos" })),
@@ -406,6 +458,7 @@ class App {
           h("div", { class: "stage-tools" },
             h("button", { class: "btn small", onclick: () => { this.world.focusArm(false); this.world.resumeAutoRotate(); } }, "Recentre"),
             h("button", { class: "btn small", id: "sideBtn", "aria-pressed": "false", onclick: () => this.setSidePanel(!document.body.classList.contains("side-open")) }, "Mood panel"),
+            h("button", { class: "btn small", id: "logBtn", "aria-expanded": "false", "aria-controls": "logbook", onclick: () => this.toggleLogbook() }, "Logbook"),
             h("button", { class: "btn small", id: "fsBtn", title: "Full screen (F)", onclick: () => this.toggleFullscreen() }, "Full screen"),
             h("button", { class: "btn small", id: "vrBtn", hidden: true, title: "Stand on the deck in a VR headset (Meta Quest browser)", onclick: () => void this.toggleVR() }, "Enter VR")),
           h("div", { class: "base-card", id: "baseCard", hidden: true },

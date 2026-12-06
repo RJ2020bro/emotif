@@ -470,3 +470,18 @@ body.ui-idle .readout { opacity: .45; }
 }
 .stage:fullscreen { border-radius: 0; border: 0; }
 .stage:fullscreen .mind-hud { bottom: 24px; }
+/* logbook: regulation as data, a slide-in card on the right of the world */
+.logbook { position: absolute; right: 12px; top: 56px; width: min(340px, calc(100% - 24px)); max-height: calc(100% - 140px); overflow: auto; z-index: 4; padding: 12px 14px; border-radius: 14px; background: rgba(10, 13, 18, .82); color: #eef2f5; border: 1px solid rgba(255, 255, 255, .14); backdrop-filter: blur(8px); display: grid; gap: 8px; }
+.logbook .lb-head { display: flex; align-items: center; gap: 8px; }
+.logbook .lb-head b { font: 600 17px var(--font-display); }
+.logbook .lb-head span { flex: 1; font: 12px var(--font-sans); color: #c9d1d8; }
+.logbook .btn.small { padding: 3px 9px; }
+.logbook #lbChart { color: #c9d1d8; }
+.logbook .lb-empty { margin: 0; font: 13px/1.45 var(--font-sans); color: #c9d1d8; }
+.logbook .lb-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.logbook .lb-list li { display: grid; grid-template-columns: 22px 1fr auto; gap: 8px; align-items: center; font: 13px var(--font-sans); }
+.logbook .lb-n { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: rgba(255, 255, 255, .12); font-size: 11px; }
+.logbook .lb-t { display: grid; }
+.logbook .lb-t small { color: #aab4bd; font-size: 11px; }
+.logbook .lb-list b { font: 600 14px var(--font-sans); color: #ffd58a; }
+body.ui-idle .logbook { opacity: 1; }
