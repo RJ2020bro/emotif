@@ -485,3 +485,48 @@ body.ui-idle .readout { opacity: .45; }
 .logbook .lb-t small { color: #aab4bd; font-size: 11px; }
 .logbook .lb-list b { font: 600 14px var(--font-sans); color: #ffd58a; }
 body.ui-idle .logbook { opacity: 1; }
+
+/* ================================================================ Voyage: the immersive shell */
+.voy-brand, .voy-start, #labBtn { display: none; }
+body.voyage .app { grid-template-columns: minmax(0, 1fr) !important; }
+body.voyage .sidebar, body.voyage .topbar, body.voyage .tabbar, body.voyage .qbar, body.voyage .skip-link,
+body.voyage .readout, body.voyage .live-side, body.voyage #sideBtn, body.voyage .welcome { display: none !important; }
+body.voyage .view[data-view="live"] { padding: 0 !important; }
+body.voyage .live { display: block; height: 100dvh; }
+body.voyage .stage { height: 100dvh; border: 0; border-radius: 0; background: #0b1016; }
+body.voyage #labBtn { display: inline-flex; }
+body.voyage .voy-brand { display: flex; position: absolute; left: 18px; top: 16px; z-index: 3; align-items: baseline; gap: 12px; color: #f4f1ea;
+  text-shadow: 0 1px 12px rgba(0, 0, 0, .45); pointer-events: none; }
+.voy-mark { font: 600 19px var(--font-display); letter-spacing: .2em; }
+.voy-sea { font: 500 12.5px var(--font-sans); letter-spacing: .04em; color: rgba(244, 241, 234, .82); }
+body.voyage .stage-tools { top: 14px; right: 14px; gap: 6px; }
+body.voyage .stage-tools .btn { border-radius: 999px; padding: 6px 13px; font: 500 12.5px var(--font-sans); letter-spacing: .01em;
+  background: rgba(8, 11, 15, .42); border-color: rgba(255, 255, 255, .16); color: #f4f1ea; }
+body.voyage .stage-tools .btn:hover { background: rgba(8, 11, 15, .62); }
+body.voyage .stage-tools .btn[aria-pressed="true"] { background: rgba(255, 213, 138, .92); border-color: #ffd58a; color: #17130b; }
+body.voyage .stage:has(.voy-start:not([hidden])) .base-card, body.voyage .stage:has(.voy-start:not([hidden])) .mind-hud,
+body.voyage .stage:has(.voy-start:not([hidden])) .stage-tools, body.voyage .stage:has(.voy-start:not([hidden])) .world-map { visibility: hidden; }
+body.voyage .mind-hud { bottom: 22px; }
+body.voyage.ui-idle .voy-brand { opacity: .55; transition: opacity .6s; }
+
+/* start screen: editorial, the sea behind it */
+body.voyage .voy-start { display: grid; position: absolute; inset: 0; z-index: 6; align-items: center;
+  background: linear-gradient(90deg, rgba(5, 8, 12, .86) 0%, rgba(5, 8, 12, .62) 42%, rgba(5, 8, 12, 0) 78%); }
+body.voyage .voy-start[hidden] { display: none; }
+.voy-start-inner { max-width: 560px; padding: 0 0 0 max(28px, 7vw); display: grid; gap: 18px; color: #f4f1ea; }
+.voy-kicker { font: 600 11.5px var(--font-sans); letter-spacing: .22em; text-transform: uppercase; color: #ffd58a; }
+.voy-title { margin: 0; font: 600 clamp(34px, 5.2vw, 66px)/1.02 var(--font-display); letter-spacing: -.01em; }
+.voy-lede { margin: 0; font: 400 17px/1.55 var(--font-sans); color: rgba(244, 241, 234, .86); max-width: 460px; }
+.voy-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+.voy-btn { appearance: none; cursor: pointer; border-radius: 999px; padding: 12px 20px; font: 600 14.5px var(--font-sans);
+  border: 1px solid rgba(244, 241, 234, .38); background: transparent; color: #f4f1ea; transition: background .2s, transform .2s; }
+.voy-btn:hover { background: rgba(244, 241, 234, .1); }
+.voy-btn.primary { background: #ffd58a; border-color: #ffd58a; color: #17130b; }
+.voy-btn.primary:hover { background: #ffe2a8; transform: translateY(-1px); }
+.voy-btn:focus-visible { outline: 3px solid #ffd58a; outline-offset: 3px; }
+.voy-foot { margin: 8px 0 0; font: 12px var(--font-sans); color: rgba(244, 241, 234, .58); }
+@media (max-width: 700px) {
+  body.voyage .voy-start { background: linear-gradient(0deg, rgba(5, 8, 12, .9) 30%, rgba(5, 8, 12, .4) 100%); align-items: end; }
+  .voy-start-inner { padding: 0 22px 40px; }
+  body.voyage .stage-tools { flex-wrap: wrap; justify-content: flex-end; max-width: 60%; }
+}

@@ -62,6 +62,10 @@ function codeSeedLocal(code: string): number {
   return x >>> 0;
 }
 
+/** The immersive Voyage shell is the default in the Emotif Voyage build (set at bundle time), the lab elsewhere. */
+declare const __VOYAGE_DEFAULT__: boolean | undefined;
+const VOYAGE_DEFAULT = typeof __VOYAGE_DEFAULT__ !== "undefined" ? !!__VOYAGE_DEFAULT__ : false;
+
 function download(name: string, text: string, type = "application/json") {
   const a = h("a", { href: URL.createObjectURL(new Blob([text], { type })), download: name });
   document.body.append(a); a.click(); a.remove();
@@ -195,7 +199,9 @@ class App {
       };
       ($("worldExplore") as HTMLInputElement).checked = this.world.explore;
       this.world.breathEl = $("breathDot");
-      void World.vrSupported().then(ok => { $("vrBtn").hidden = !ok; });
+      void World.vrSupported().then(ok => { $("vrBtn").hidden = !ok; $("voyVR").hidden = !ok; });
+      const wantVoyage = new URLSearchParams(location.search).has("voyage") || store.get("voyage", VOYAGE_DEFAULT);
+      if (wantVoyage) this.setVoyage(true, true);
       // overlays fade when the pointer rests, so the world is what you see
       const vp = $("liveViewport");
       let idle = 0;
@@ -230,6 +236,8 @@ class App {
     window.addEventListener("keydown", e => {
       if (e.key === "Escape" && this.arm.enabled) this.estop();
       else if (e.key === "Escape" && !$("welcome").hidden) this.showWelcome(false);
+      else if ((e.key === "v" || e.key === "V") && this.view === "live" && !e.ctrlKey && !e.metaKey && !e.altKey
+        && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement)) this.setDeck(this.world.viewMode !== "deck");
       else if ((e.key === "f" || e.key === "F") && this.view === "live" && !e.ctrlKey && !e.metaKey && !e.altKey
         && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement)) this.toggleFullscreen();
     });
@@ -306,6 +314,35 @@ class App {
     if (v === "models") this.renderModelDetail();
     if (v === "setup") this.renderMontage();
     if (v === "method") this.renderMethod();
+  }
+
+  // ---------------------------------------------------------------- Voyage: the immersive shell
+  /** Voyage hides the research app around the world: full-bleed sea, the deck view, a few quiet controls. "Lab"
+   * returns to the full app. The choice is remembered in this browser. */
+  setVoyage(on: boolean, first = false) {
+    document.body.classList.toggle("voyage", on);
+    store.set("voyage", on);
+    if (on) {
+      this.go("live");
+      $("welcome").hidden = true;
+      this.setDeck(true);
+      if (first || !store.get("voyageBegun", false)) $("voyStart").hidden = false;
+    } else {
+      $("voyStart").hidden = true;
+    }
+    window.dispatchEvent(new Event("resize"));
+  }
+  voyageBegin() {
+    $("voyStart").hidden = true;
+    store.set("voyageBegun", true);
+    this.engine.resetCalibration(); this.world.clearStrata(); this.marker("recalibrate", "voyage");
+    $("liveViewport").focus?.();
+  }
+  setDeck(on: boolean) {
+    this.world.setViewMode(on ? "deck" : "chase");
+    $("viewBtn").textContent = on ? "Follow view" : "Deck view";
+    $("viewBtn").setAttribute("aria-pressed", String(on));
+    $("recentreBtn").hidden = on;
   }
 
   // ---------------------------------------------------------------- the logbook: regulation as data
@@ -395,14 +432,15 @@ class App {
     if (on) { this.go("live"); $("welcomeTitle").focus(); }
   }
 
-  welcomePick(choice: "demo" | "headset" | "study") {
+  welcomePick(choice: "demo" | "headset" | "study" | "voyage") {
     this.showWelcome(false);
-    if (choice === "demo") { if (!this.demo) this.toggleDemo(); }
+    if (choice === "voyage") this.setVoyage(true);
+    else if (choice === "demo") { if (!this.demo) this.toggleDemo(); }
     else this.go(choice === "headset" ? "setup" : "study");
   }
 
   welcomePanel(): HTMLElement {
-    const choice = (k: "demo" | "headset" | "study", icon: keyof typeof ICONS, head: string, line: string) =>
+    const choice = (k: "demo" | "headset" | "study" | "voyage", icon: keyof typeof ICONS, head: string, line: string) =>
       h("button", { class: "welcome-choice", type: "button", id: `welcome-${k}`, onclick: () => this.welcomePick(k) },
         h("span", { class: "welcome-icon", html: ICONS[icon] }), h("span", { class: "welcome-text" }, h("b", {}, head), h("span", {}, line)));
     return h("div", { class: "welcome", id: "welcome", role: "region", "aria-labelledby": "welcomeTitle", hidden: store.get("welcomeDone", false) },
@@ -411,6 +449,7 @@ class App {
         h("button", { class: "btn small ghost", type: "button", onclick: () => this.showWelcome(false) }, "Close")),
       h("p", {}, "Your brain state shapes the sea. Pick a start."),
       h("div", { class: "welcome-choices" },
+        choice("voyage", "live", "Immersive voyage", "Full screen, on the deck. Look around; VR if you have a headset."),
         choice("demo", "live", "Watch the demo", "A generated Insight stream through all six states."),
         choice("headset", "setup", "Connect the Insight", "Pair it and check sensor contact."),
         choice("study", "study", "Run a session", "Guided study: consent, fit, tasks, ratings.")));
@@ -455,12 +494,25 @@ class App {
             h("div", { class: "helm", id: "helm", hidden: true, "aria-label": "Brain helm: focus when your course is highlighted" },
               h("span", { "data-o": "port" }, "◀ Port"), h("span", { "data-o": "ahead" }, "▲ Full sail"), h("span", { "data-o": "starboard" }, "Starboard ▶"))),
 
+          h("div", { class: "voy-brand", "aria-live": "polite" }, h("span", { class: "voy-mark" }, "emotif"), h("span", { class: "voy-sea", id: "voySea" }, "The open sea")),
           h("div", { class: "stage-tools" },
-            h("button", { class: "btn small", onclick: () => { this.world.focusArm(false); this.world.resumeAutoRotate(); } }, "Recentre"),
+            h("button", { class: "btn small", id: "recentreBtn", onclick: () => { this.world.focusArm(false); this.world.resumeAutoRotate(); } }, "Recentre"),
+            h("button", { class: "btn small", id: "viewBtn", title: "Stand on the deck and look around, or follow the ship (V)", onclick: () => this.setDeck(this.world.viewMode !== "deck") }, "Deck view"),
             h("button", { class: "btn small", id: "sideBtn", "aria-pressed": "false", onclick: () => this.setSidePanel(!document.body.classList.contains("side-open")) }, "Mood panel"),
             h("button", { class: "btn small", id: "logBtn", "aria-expanded": "false", "aria-controls": "logbook", onclick: () => this.toggleLogbook() }, "Logbook"),
             h("button", { class: "btn small", id: "fsBtn", title: "Full screen (F)", onclick: () => this.toggleFullscreen() }, "Full screen"),
-            h("button", { class: "btn small", id: "vrBtn", hidden: true, title: "Stand on the deck in a VR headset (Meta Quest browser)", onclick: () => void this.toggleVR() }, "Enter VR")),
+            h("button", { class: "btn small", id: "vrBtn", hidden: true, title: "Stand on the deck in a VR headset (Meta Quest browser)", onclick: () => void this.toggleVR() }, "Enter VR"),
+            h("button", { class: "btn small", id: "labBtn", title: "The full research app: headset setup, study, models, results", onclick: () => this.setVoyage(false) }, "Lab")),
+          h("div", { class: "voy-start", id: "voyStart", hidden: true },
+            h("div", { class: "voy-start-inner" },
+              h("span", { class: "voy-kicker" }, "A neurofeedback voyage"),
+              h("h2", { class: "voy-title" }, "Sail a sea that reads your mind"),
+              h("p", { class: "voy-lede" }, "Five EEG sensors. Brain signals only, never your face. Storms hold the ship until you settle; then the way opens."),
+              h("div", { class: "voy-actions" },
+                h("button", { class: "voy-btn primary", type: "button", id: "voyBegin", onclick: () => this.voyageBegin() }, "Begin the voyage"),
+                h("button", { class: "voy-btn", type: "button", onclick: () => { this.setVoyage(false); this.go("setup"); } }, "Connect an Emotiv Insight"),
+                h("button", { class: "voy-btn", type: "button", id: "voyVR", hidden: true, onclick: () => { this.voyageBegin(); void this.toggleVR(); } }, "Begin in VR")),
+              h("p", { class: "voy-foot" }, "Starts with a simulated EEG stream until a headset is connected. Research build: human study in progress."))),
           h("div", { class: "base-card", id: "baseCard", hidden: true },
             h("div", { class: "base-top" }, h("b", {}, "Resting baseline"), h("span", { class: "num", id: "baseTime" }, "")),
             h("div", { class: "meter" }, h("i", { id: "baseBar" })),
@@ -1302,6 +1354,8 @@ class App {
         $("mindLabel").textContent = st.held ? "Face activity · holding" : st.command === "focus" ? "Focus" : st.command === "relax" ? "Relax" : "Steady";
         this.world.gameOn = !this.runner.running;   // no game prompts during a study protocol
         const W = this.world, rocks = W.aiming, S = W.stageInfo, lan = W.lantern, helm = W.helm;
+        const R = W.realm, seaText = R.name ? `${R.title} · ${STATE_LABEL[R.name as keyof typeof STATE_LABEL] ?? R.name}` : R.title;
+        if ($("voySea").textContent !== seaText) $("voySea").textContent = seaText;
         hud.classList.toggle("task", rocks || !!lan);
         hud.classList.toggle("in-stage", !!S && !rocks);
         $("mindHint").textContent = rocks ? "Rocks ahead · focus to steer clear"

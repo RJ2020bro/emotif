@@ -636,6 +636,18 @@ export class World {
     this.controls.maxPolarAngle = Math.PI * 0.48;
     this.controls.enablePan = false;
     this.controls.addEventListener("start", () => { this.lastInteract = this.time; });
+    // deck view: drag (mouse, pen or touch) to look around from the bow
+    let drag: { x: number; y: number; id: number } | null = null;
+    el.addEventListener("pointerdown", e => { if (this.deckView) { drag = { x: e.clientX, y: e.clientY, id: e.pointerId }; el.setPointerCapture(e.pointerId); } });
+    el.addEventListener("pointermove", e => {
+      if (!drag || e.pointerId !== drag.id || !this.deckView) return;
+      const k = 2.4 / Math.max(300, el.clientHeight);   // a full-height drag turns the head ~140 degrees
+      this.lookYaw += (e.clientX - drag.x) * k; this.lookPitch = clamp(this.lookPitch + (e.clientY - drag.y) * k, -1.2, 1.1);
+      drag.x = e.clientX; drag.y = e.clientY;
+      this.lastInteract = this.time;
+    });
+    const end = (e: PointerEvent) => { if (drag && e.pointerId === drag.id) drag = null; };
+    el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
     this.buildInnerWorld();
 
     this.armControls = new OrbitControls(this.armCamera, el);
@@ -656,6 +668,27 @@ export class World {
     this.last = performance.now();
     this.renderer.setAnimationLoop(t => this.frame(t));
     return true;
+  }
+
+  // ---------------------------------------------------------------- deck view: first person, 360 degrees, on the ship
+  /** "chase" follows the ship from behind and above; "deck" stands you at the bow (the VR rig, on a screen) and you
+   * look around by dragging. Only a sea world has a deck to stand on. */
+  viewMode: "chase" | "deck" = "chase";
+  private lookYaw = 0;
+  private lookPitch = -0.08;
+  private get deckView(): boolean { return this.viewMode === "deck" && this.mode === "world" && this.shipMode && !this.inVR; }
+  setViewMode(m: "chase" | "deck") {
+    if (m === this.viewMode) return;
+    this.viewMode = m;
+    this.lookYaw = 0; this.lookPitch = -0.08;
+    if (m === "chase") {
+      this.rig.position.set(0, 0, 0); this.rig.rotation.set(0, 0, 0); this.rig.updateMatrixWorld();
+      this.camera.rotation.set(0, 0, 0);
+      this.camera.position.set(this.pos.x - Math.cos(this.heading) * 30, this.pos.y + 12, this.pos.z - Math.sin(this.heading) * 30);
+      this.camera.fov = 60;
+    } else this.camera.fov = 72;
+    this.camera.updateProjectionMatrix();
+    this.controls.enabled = this.mode === "world" && m === "chase";
   }
 
   // ---------------------------------------------------------------- VR (WebXR: Meta Quest browser and other headsets)
@@ -1579,11 +1612,11 @@ export class World {
     this.sunLight.target.position.copy(this.pos);
     this.updateVoyage(dt);
     this.moveExplorer(dt, motion, ar, va);
-    const vr = this.inVR;
+    const vr = this.inVR, deck = this.deckView, firstPerson = vr || deck;
     const prev = this.controls.target.clone();
     this.controls.target.copy(this.pos);
-    if (!vr) this.camera.position.add(this.pos.clone().sub(prev));
-    if (!vr && this.autoRotate && this.time - this.lastInteract > 3 && (this.explore || this.keys.size)) {
+    if (!firstPerson) this.camera.position.add(this.pos.clone().sub(prev));
+    if (!firstPerson && this.autoRotate && this.time - this.lastInteract > 3 && (this.explore || this.keys.size)) {
       const off = this.camera.position.clone().sub(this.pos);
       const az = Math.atan2(off.z, off.x), want = this.heading + Math.PI;
       let d = want - az;
@@ -1597,8 +1630,8 @@ export class World {
     const gnd = this.terrain.surface(this.camera.position.x, this.camera.position.z);
     const floor = gnd + (this.shipMode && gnd > this.terrain.waterY + 0.3 ? 17 : 1.5);
     this.camFloor = floor > this.camFloor ? this.camFloor + (floor - this.camFloor) * Math.min(1, dt * 4) : floor;   // rise smoothly at the coast
-    if (!vr && this.camera.position.y < this.camFloor) this.camera.position.y = this.camFloor;
-    if (this.mode === "world" && !vr) {   // keep the explorer in sight: rise over any hill between the camera and it
+    if (!firstPerson && this.camera.position.y < this.camFloor) this.camera.position.y = this.camFloor;
+    if (this.mode === "world" && !firstPerson) {   // keep the explorer in sight: rise over any hill between the camera and it
       const t = this.controls.target, c = this.camera.position;
       let need = -Infinity;
       for (let k = 1; k <= 8; k++) {
@@ -1608,8 +1641,12 @@ export class World {
       need = Math.min(need, t.y + 70);
       if (need > c.y) c.y += (need - c.y) * Math.min(1, dt * 5);
     }
-    if (!vr) this.controls.update();
-    const eye = vr ? this.rig.position : this.camera.position;   // in VR the camera's own position is relative to the rig
+    if (deck) {   // stand at the bow: eye height on the rig, looking where you've dragged
+      this.camera.position.set(0, 1.6, 0);
+      this.camera.rotation.set(this.lookPitch, -this.lookYaw, 0, "YXZ");
+    }
+    if (!firstPerson) this.controls.update();
+    const eye = firstPerson ? this.rig.position : this.camera.position;   // in VR the camera's own position is relative to the rig
     this.sky.position.copy(eye);
     this.water.position.x = Math.round(eye.x / CHUNK) * CHUNK;
     this.water.position.z = Math.round(eye.z / CHUNK) * CHUNK;
@@ -1627,6 +1664,7 @@ export class World {
       this.ship.updateMatrixWorld();
       this.orb.position.set(0.3, MAST + 0.35, 0).applyMatrix4(this.ship.matrixWorld);
       if (this.inVR) { this.placeRig(); this.updateVrHud(dt); }
+      else if (this.deckView) this.placeRig();
       this.orb.scale.setScalar(0.55);
       this.updateShipLook(dt);
     } else {

@@ -10,7 +10,7 @@ const out = join(here, "..", "web", "index.html");
 
 const js = await build({
   entryPoints: [join(here, "src", "main.ts")], bundle: true, write: false, format: "iife", target: "es2020",
-  minify: true, legalComments: "none", define: { "process.env.NODE_ENV": '"production"' }, logLevel: "warning",
+  minify: true, legalComments: "none", define: { "process.env.NODE_ENV": '"production"', __VOYAGE_DEFAULT__: process.env.EMOTIF_VOYAGE === "1" ? "true" : "false" }, logLevel: "warning",
 });
 const code = js.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
 // terrain chunk builder for the Web Worker (chunkworker.ts), embedded as source text and started from a Blob URL

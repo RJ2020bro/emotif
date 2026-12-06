@@ -539,6 +539,33 @@ def check_inner_world(page):
     print(f"inner world OK: theme -> world on device, 5 art styles (natural, voxel, low-poly, dream, neon) render streamed chunks with features, explorer wanders, arm scene separate, '{name}' persists")
 
 
+def check_voyage(browser, errors, port):
+    """The immersive shell: start screen over the sea, no app chrome, deck view you can look around in, back to the lab."""
+    page = new_page(browser, errors, viewport={"width": 1280, "height": 800})
+    page.goto(f"http://127.0.0.1:{port}/index.html?voyage")
+    wait(page, "window.emotif && document.body.classList.contains('voyage')", 20, "voyage shell")
+    assert page.is_visible("#voyStart") and page.is_visible("#voyBegin")
+    assert not page.is_visible(".sidebar") and not page.is_visible(".topbar")
+    page.click("#voyBegin")
+    wait(page, "document.getElementById('voyStart').hidden && window.emotif.world.viewMode === 'deck'", 5, "begin: deck view")
+    assert page.get_attribute("#viewBtn", "aria-pressed") == "true"
+    page.evaluate("(() => { const e = window.emotif; e.engine.settings.calibSec = 8; e.engine.resetCalibration(); })()")
+    wait(page, "window.emotif.engine.calibrated && window.emotif.world.landRisen", 90, "voyage baseline then land")
+    yaw0 = page.evaluate("window.emotif.world.lookYaw")
+    box = page.locator("#liveViewport").bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down(); page.mouse.move(box["x"] + box["width"] / 2 - 300, box["y"] + box["height"] / 2, steps=6); page.mouse.up()
+    assert page.evaluate("window.emotif.world.lookYaw") < yaw0 - 0.3, "dragging turns the view"
+    wait(page, "document.getElementById('voySea').textContent.length > 3", 5, "sea name shown")
+    page.keyboard.press("v")
+    wait(page, "window.emotif.world.viewMode === 'chase'", 3, "V switches to the follow view")
+    page.click("#labBtn")
+    wait(page, "!document.body.classList.contains('voyage')", 3, "Lab leaves the voyage shell")
+    assert page.is_visible(".sidebar")
+    page.close()
+    print("voyage OK: start screen, no chrome, deck view looks around, V toggles view, Lab returns")
+
+
 def run_without_server(browser, errors):
     """As a published artifact: one static file, no backend."""
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=os.path.join(ROOT, "web"))
@@ -568,6 +595,7 @@ def run_without_server(browser, errors):
     check_mind_control(page)
     check_inner_world(page)
     page.close()
+    check_voyage(browser, errors, httpd.server_address[1])
     httpd.shutdown()
     print("browser-only mode OK (no server), booth demo OK")
 
