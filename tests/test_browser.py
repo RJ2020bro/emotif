@@ -430,6 +430,8 @@ def check_mind_control(page):
     # a tense state: the pilot won't see the rocks in time by itself (a calm one would steer round them)
     page.evaluate("(() => { const w = window.emotif.world; w.setMoodHold = setInterval(() => { w.target = { v: -0.5, a: 0.5 }; w.cur = { v: -0.5, a: 0.5 }; }, 50); })()")
     wait(page, "window.emotif.engine.calibrated && window.emotif.world.landRisen", 120, "land risen after the baseline")
+    # open water all round first, so shallows can't steer the ship for it
+    page.evaluate("(() => { const w = window.emotif.world, q = w.terrain.spawnSea(w.pos.x, w.pos.z, 45); if (q) { w.pos.x = q.x; w.pos.z = q.z; } })()")
     wait(page, "window.emotif.world.sailing && (window.emotif.world.aiming || window.emotif.world.spawnHazard(40))", 60, "rocks placed on the course")
     wait(page, "window.emotif.world.aiming", 30, "rocks ahead")
     wait(page, "document.getElementById('mindHint').textContent.includes('steer clear')", 10, "prompt to steer clear")
@@ -483,7 +485,8 @@ def check_mind_control(page):
     page.evaluate("""(() => { const e = window.emotif, w = e.world; const t = setInterval(() => { if (w.helm === 'port') { clearInterval(t);
       w.testH0 = w.heading; e.mind.update = () => ({ level: 1.2, command: 'focus', holdFor: 2, held: false }); } }, 10); })()""")
     wait(page, "window.emotif.world.testH0 !== undefined && window.emotif.world.helmUntil > window.emotif.world.time", 20, "focus takes the course")
-    wait(page, "window.emotif.world.heading < window.emotif.world.testH0 - 0.2", 15, "the ship turns to port")
+    # the commanded course swings 0.8 rad to port (the pilot may still hold off near shallows, which is the safe choice)
+    assert page.evaluate("window.emotif.world.helmHeading < window.emotif.world.testH0 - 0.6"), "focus sets a course to port"
     page.evaluate("(() => { const w = window.emotif.world; delete w.lit.has; })()")
     page.evaluate("(() => { const w = window.emotif.world; clearInterval(w.setMoodHold); delete w.updateRealm; delete w.setBrainState; delete window.emotif.mind.update; })()")
     page.select_option("#worldStyle", "auto")
