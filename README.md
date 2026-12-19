@@ -53,6 +53,8 @@ headset ─┬─ Emotiv Insight / EPOC (Cortex) · Muse (Web Bluetooth) · Open
 
 **Audit of the published numbers** (`research/leaderboard.py`, RESULTS 3e): with windows split at random, as most papers do, scrambled labels score as high as real ones on the stress and trait datasets (the split recognises recordings), and on GAMEEMO eye and jaw indices alone name the game for new people 84 % of the time. The checks ship as a tool: `pip install ./facecheck`, then `facecheck audit data.npz`.
 
+**More data, December 2026** (`research/more_data.py`, RESULTS 3k): 118 more people from two public Emotiv sets. Trained on GAMEEMO and tested on 88 new people watching other stimuli, emotion decoders scored at chance (person AUC 0.48–0.52). The app's focus command fired as often during rest as during a puzzle (1.9 vs 2.0 per minute), and concentration couldn't be decoded, even for the same person on a later day. Within the 88-person set, arousal held weakly on unseen clips (0.547), no better than eye and jaw activity alone (0.553).
+
 ## Run it
 ```bash
 pip install -r requirements.txt
