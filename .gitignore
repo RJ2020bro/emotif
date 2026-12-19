@@ -17,3 +17,5 @@ facecheck/build/
 
 # local Python environment
 .venv/
+# self-signed HTTPS certificate and private key made by `emotif.server --https`
+data/certs/
