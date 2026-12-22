@@ -3,7 +3,7 @@
 **Ryan Jian**
 Troy High School, Fullerton, California, USA
 
-*CHI 2027 Poster / Interactive Demo extended abstract draft, due January 21, 2027. Use the ACM CHI Extended Abstracts template (check the 2027 page limit). Every number is from Emotif docs/RESULTS.md, sections 3c, 3f and 5.*
+*CHI 2027 Posters: at most 4 pages excluding references, single-column ACM template, anonymous (submit CHI-poster-anonymous), due January 21, 2027 AoE. Every number is from Emotif docs/RESULTS.md, sections 3c, 3f and 5.*
 
 ---
 
