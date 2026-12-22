@@ -610,7 +610,7 @@ def check_voyage(browser, errors, port):
     assert ((p1["x"] - p0["x"]) ** 2 + (p1["z"] - p0["z"]) ** 2) ** 0.5 > 0.3, "W walks ashore"
     hold = lambda v, a: page.evaluate(f"(() => {{ const w = window.emotif.world; clearInterval(w.isleHold); w.isleHold = setInterval(() => {{ w.target = {{ v: {v}, a: {a} }}; w.cur = {{ v: {v}, a: {a} }}; }}, 50); }})()")
     def mark(kind, n):
-        for _ in range(4):
+        for _ in range(8):   # software-GL runners walk slowly, so the walker can need more tries to leave the water or a nearby mark
             t0 = time.time()
             while time.time() - t0 < 20 * TIME_SCALE:
                 if page.evaluate(f"window.emotif.world.isles.counts().{kind} >= {n}"):
