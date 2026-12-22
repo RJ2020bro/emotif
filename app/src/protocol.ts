@@ -148,18 +148,21 @@ export const PROTOCOLS: Protocol[] = [
     }),
   },
   {
-    id: "closedloop", name: "Closed-loop regulation", minutes: 20,
-    summary: "Three stress-then-recover blocks. During recovery the world mirrors the brain, guides it toward calm, or follows a sham path. Condition order is counterbalanced and hidden from the participant.",
+    id: "closedloop", name: "Closed-loop regulation", minutes: 23,
+    summary: "Emotion-regulation practice and the study's main test: three stress-then-recover blocks. During recovery the world mirrors the brain, guides it toward calm, or follows a sham path. Condition order is counterbalanced and hidden from the participant.",
     build: code => {
       const conds = shuffle<DirectorMode>(["mirror", "guide", "sham"], codeSeed(code) ^ 0x9e3779b9);
       const steps: Step[] = [
-        { kind: "instruction", title: "Stress and recovery", body: "Three rounds: a minute of fast mental arithmetic, then a few minutes of watching the world and relaxing. Rate how you feel after each round." },
+        { kind: "instruction", title: "Stress and recovery", body: "Three rounds: a minute of fast mental arithmetic, then a few minutes of watching the world and relaxing. Rate how you feel after the arithmetic and again after relaxing." },
         { kind: "baseline", seconds: 90 },
       ];
       conds.forEach((c, i) => {
+        // Rate after the stressor AND after recovery, so the analysis (research/regulation.py) measures how far each
+        // person came down in each condition, not just where they ended up.
         steps.push(task(`stress${i + 1}`, "arithmetic", 60, { v: -1, a: 1 }));
+        steps.push({ kind: "sam", block: `stress${i + 1}` }, { kind: "intensity", block: `stress${i + 1}`, word: "stressed" });
         steps.push(task(`recover${i + 1}`, "watch", 150, { v: 1, a: -1 }, c, "calm"));
-        steps.push({ kind: "sam", block: `recover${i + 1}` });
+        steps.push({ kind: "sam", block: `recover${i + 1}` }, { kind: "intensity", block: `recover${i + 1}`, word: "stressed" });
       });
       return { steps, order: conds };
     },

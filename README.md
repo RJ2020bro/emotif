@@ -1,8 +1,10 @@
 # Emotif
 
-Emotif is research software that decodes emotion from brain activity alone, on any EEG headset, and lets the decoded state shape a 3-D world.
+Emotif is an open neurofeedback tool for practicing emotion regulation with a consumer EEG headset. After a stressor, the user tries to bring a 3-D world back to calm; the world follows a brain-only estimate of their stress and arousal, and a posterior-alpha control lets them steer toward calm on purpose. A guide mode pulls the world gently toward calm ahead of the user, and mirror, sham and yoked-sham modes make it possible to test whether the feedback itself helps.
 
-Consumer headsets sit on the forehead and behind the ears, where blinks and jaw-muscle activity are many times larger than brain signals and change with emotion too. A decoder can score well by reading the face. Emotif measures that facial activity in every 2-second window and removes everything it explains before decoding, so what remains comes from the brain. It also measures how well that worked.
+A regulation trainer teaches whatever it measures, so the feedback has to come from the brain. Consumer headsets sit on the forehead and behind the ears, where blinks and jaw-muscle activity are many times larger than brain signals and change with emotion too; a calming world built on them can end up rewarding a relaxed face. Emotif measures that facial activity in every 2-second window and removes everything it explains before decoding, and it measures how well that worked, all the way to what the user sees.
+
+**Why it matters.** Stress and anxiety are common in teenagers and adults, and the skills that help (noticing arousal, slowing down, recovering after a stressor) are learned by practice. Clinical neurofeedback needs a lab and a technician. A browser app and a headset that costs a few hundred dollars could let people practice at home or at school, if the signal is honest. Emotif is built to find out, with a sham-controlled test (`research/regulation.py`) rather than a demo.
 
 ```
 headset ─┬─ Emotiv Insight / EPOC (Cortex) · Muse (Web Bluetooth) · OpenBCI Cyton (Web Serial), in the browser
@@ -16,6 +18,12 @@ headset ─┬─ Emotiv Insight / EPOC (Cortex) · Muse (Web Bluetooth) · Open
   ─▶ calibrated valence + arousal (+ stress) ─▶ Kalman smoothing ─▶ 3-D world (mirror / guide / sham)  ·  OSC ─▶ Unreal Engine 5
                                                                                                  ·  Arm mode: RoArm-M2-S
 ```
+
+## The regulation loop and its test
+
+- **Practice.** The *Closed-loop regulation* protocol in the app: a 90 s baseline, then three rounds of a 60 s arithmetic stressor and 150 s of recovery in the world. Each recovery runs in a different mode (mirror, guide or sham), counterbalanced by participant code and hidden from the participant. SAM arousal and a 0-10 stress rating are taken after the stressor and again after recovery. The Voyage world keeps a logbook of seconds to regulate, stage by stage.
+- **Analysis.** `python research/regulation.py --sessions data/sessions --out results/regulation` measures, per round, the drop in self-rated arousal and stress, the drop in decoded arousal, and the seconds until decoded arousal returns to the person's own baseline. The pre-registered test is guide > sham (one-sided Wilcoxon), with a Friedman test across the three modes and Holm-corrected pairwise tests. Known-answer tests: `tests/test_regulation.py` (a planted guide effect is found; no effect, no finding).
+- **What the feedback signal has been checked against** (all in `docs/RESULTS.md`): the brain-only stress output rises under stress within a person on a real Insight without tracking time on task (13/17, p = 0.002); in a whole-loop replay no world parameter is predictable from the face in new people; a genuine alpha increase triggers the relax command in 95 % of injected epochs, and face artifacts pause the control rather than fire it. Valence decoders recognise the game, not the emotion (section 3g), so the loop is driven by stress, arousal and alpha.
 
 ## Results at a glance (details in `docs/RESULTS.md`)
 | | |

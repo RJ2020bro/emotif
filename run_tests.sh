@@ -8,6 +8,7 @@ python3 tests/test_cleaning.py
 python3 tests/test_synth.py
 python3 facecheck/tests/test_facecheck.py
 python3 tests/test_train.py
+python3 tests/test_regulation.py
 python3 tests/test_server.py
 node tests/test_app.mjs
 node tests/test_replay.mjs
