@@ -1,5 +1,7 @@
 # Emotif
 
+[![CI](https://github.com/RJ2020bro/emotif/actions/workflows/ci.yml/badge.svg)](https://github.com/RJ2020bro/emotif/actions/workflows/ci.yml) ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
+
 Emotif is the engine behind **[Emotif Voyage](https://rj2020bro.github.io/emotif-voyage/)**, a game in which the player sails a 360° sea built from their own brain state, and stormy stages clear only when they calm down. The goal is a real product for practicing emotion regulation on a $300 Emotiv Insight. This repository is the decoder, the closed-loop protocols and the research that checks the feedback is honest.
 
 Emotif is an open neurofeedback tool for practicing emotion regulation with a consumer EEG headset. After a stressor, the user tries to bring a 3-D world back to calm; the world follows a brain-only estimate of their stress and arousal, and a posterior-alpha control lets them steer toward calm on purpose. A guide mode pulls the world gently toward calm ahead of the user, and mirror, sham and yoked-sham modes make it possible to test whether the feedback itself helps.
