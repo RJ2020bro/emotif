@@ -162,3 +162,7 @@ Rebuild the app after editing TypeScript: `cd app && npm install && npm run buil
 
 ## Acknowledgements
 Data: GAMEEMO (Alakus et al. 2020), Bird et al. (2018) and EEGdenoiseNet (Zhang et al. 2021).
+
+## Privacy
+
+EEG is decoded in the browser and never uploaded. The full policy is in [`web/privacy.html`](web/privacy.html), published next to the app. Emotif is a relaxation game and research tool; it does not diagnose or treat any condition.
