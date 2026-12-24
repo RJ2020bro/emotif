@@ -153,6 +153,12 @@ models/      gameemo_brain.json (default) · insight_brain.json (+ stress) · ga
 ```
 Rebuild the app after editing TypeScript: `cd app && npm install && npm run build`.
 
+## Data and code availability
+All code is in this repository under the MIT licence. Every dataset used is public (CC BY 4.0 or the source's own open licence);
+`docs/DATASETS.md` lists each one with its download command, and no participant data is stored here. Result files behind every
+number in `docs/RESULTS.md` are in `results/`, and the shipped models, with their training settings, are in `models/`
+(model card: `docs/MODEL_CARD.md`).
+
 ## Limits
 - EEG emotion estimates are noisy and person-specific; treat them as research measurements, never as a diagnosis.
 - The bundled models are trained on GAMEEMO, whose labels are each game's intended emotion, not self-report; accuracy on a new person is modest (0.56–0.66, chance 0.5). Training on a person's own rated sessions (Study → Models → Fit to my ratings) does better.
