@@ -1,5 +1,7 @@
 # Emotif
 
+[![CI](https://github.com/RJ2020bro/emotif/actions/workflows/ci.yml/badge.svg)](https://github.com/RJ2020bro/emotif/actions/workflows/ci.yml) ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
+
 Emotif is the engine behind **[Emotif Voyage](https://rj2020bro.github.io/emotif-voyage/)**, a game in which the player sails a 360° sea built from their own brain state, and stormy stages clear only when they calm down. The goal is a real product for practicing emotion regulation on a $300 Emotiv Insight. This repository is the decoder, the closed-loop protocols and the research that checks the feedback is honest.
 
 Emotif is an open neurofeedback tool for practicing emotion regulation with a consumer EEG headset. After a stressor, the user tries to bring a 3-D world back to calm; the world follows a brain-only estimate of their stress and arousal, and a posterior-alpha control lets them steer toward calm on purpose. A guide mode pulls the world gently toward calm ahead of the user, and mirror, sham and yoked-sham modes make it possible to test whether the feedback itself helps.
@@ -151,6 +153,12 @@ models/      gameemo_brain.json (default) · insight_brain.json (+ stress) · ga
 ```
 Rebuild the app after editing TypeScript: `cd app && npm install && npm run build`.
 
+## Data and code availability
+All code is in this repository under the MIT licence. Every dataset used is public (CC BY 4.0 or the source's own open licence);
+`docs/DATASETS.md` lists each one with its download command, and no participant data is stored here. Result files behind every
+number in `docs/RESULTS.md` are in `results/`, and the shipped models, with their training settings, are in `models/`
+(model card: `docs/MODEL_CARD.md`).
+
 ## Limits
 - EEG emotion estimates are noisy and person-specific; treat them as research measurements, never as a diagnosis.
 - The bundled models are trained on GAMEEMO, whose labels are each game's intended emotion, not self-report; accuracy on a new person is modest (0.56–0.66, chance 0.5). Training on a person's own rated sessions (Study → Models → Fit to my ratings) does better.
@@ -160,3 +168,7 @@ Rebuild the app after editing TypeScript: `cd app && npm install && npm run buil
 
 ## Acknowledgements
 Data: GAMEEMO (Alakus et al. 2020), Bird et al. (2018) and EEGdenoiseNet (Zhang et al. 2021).
+
+## Privacy
+
+EEG is decoded in the browser and never uploaded. The full policy is in [`web/privacy.html`](web/privacy.html), published next to the app. Emotif is a relaxation game and research tool; it does not diagnose or treat any condition.

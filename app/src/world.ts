@@ -49,11 +49,31 @@ float fbm4(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += 
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 uniform float uNatural;
 // natural style: aerial perspective (fog brightens toward the sun) and less fog high up
+uniform float uMist, uMistT;   // low drifting sea mist on some calm stretches (0 = none)
 vec3 airColor(vec3 wp, vec3 fogCol, vec3 sunDir, vec3 sunCol) {
   vec3 vd = normalize(wp - cameraPosition);
-  return fogCol + sunCol * 0.35 * pow(max(dot(vd, sunDir), 0.0), 6.0);
+  float sd = max(dot(vd, sunDir), 0.0);
+  return fogCol + sunCol * (0.35 * pow(sd, 6.0) + uMist * 0.45 * pow(sd, 3.0));
 }
-float airF(vec3 wp) { float f = fogF(wp); return f * mix(1.0, exp(-max(wp.y, 0.0) * 0.015), 0.6); }
+float mistF(vec3 wp) {
+  if (uMist < 0.01) return 0.0;
+  float d = length(wp - cameraPosition);
+  float h = exp(-max(wp.y - 0.5, 0.0) * 0.22);                     // hugs the water and the low land
+  float drift = fbm3(wp.xz * 0.018 + vec2(uMistT, uMistT * 0.6));  // thicker and thinner banks
+  return uMist * h * (1.0 - exp(-d * 0.018)) * (0.45 + 0.75 * drift);
+}
+float airF(vec3 wp) { float f = fogF(wp); return clamp(f * mix(1.0, exp(-max(wp.y, 0.0) * 0.015), 0.6) + mistF(wp), 0.0, 1.0); }
+// light focused by the waves: a cheap three-step warped pattern (bright thin lines)
+float caustic(vec2 p, float t) {
+  vec2 q = p; float c = 1.0;
+  for (int i = 0; i < 3; i++) {
+    float ti = t * (1.0 - 3.5 / float(i + 1));
+    q = p + vec2(cos(ti - q.x) + sin(ti + q.y), sin(ti - q.y) + cos(ti + q.x));
+    c += 1.0 / length(vec2(p.x / (sin(q.x + ti) / 0.005), p.y / (cos(q.y + ti) / 0.005)));
+  }
+  c = 1.17 - pow(c / 3.0, 1.4);
+  return clamp(pow(abs(c), 8.0), 0.0, 1.0);
+}
 `;
 const CHUNK_VS = /* glsl */`
 attribute vec3 aColor; attribute vec2 aExtra; attribute vec2 aUv;
@@ -95,7 +115,7 @@ void main() {
 }`;
 const CHUNK_FS = /* glsl */`
 uniform vec3 uSunDir, uSunColor, uAmbSky, uAmbGround, uAccent;
-uniform float uGlow, uBloom, uBlock, uToon, uNeon, uSnow, uWaterY;
+uniform float uGlow, uBloom, uBlock, uToon, uNeon, uSnow, uWaterY, uTime, uCloud, uCloudT;
 uniform sampler2D tGrass, tGrassN, tRock, tRockN, tDirt, tSand, tBark, tLeaves;
 varying vec3 vColor; varying vec3 vNormal; varying vec3 vWorld; varying float vKind; varying float vLift; varying vec2 vUv;
 varying float vM1;
@@ -112,6 +132,7 @@ vec3 naturalShade(vec3 n, float kind, out float alpha) {
   alpha = 1.0;
   vec3 base = vColor;
   vec2 q = vWorld.xz;
+  float rough = 0.85, cav = 1.0;   // roughness and cavity occlusion, set per surface below
   if (kind == 0.0) {
     // ground from photographs: grass, dry dirt patches, sand by the water, rock on slopes, snow on peaks;
     // the theme's palette (vColor) tints the grass so every world keeps its own colours
@@ -133,6 +154,12 @@ vec3 naturalShade(vec3 n, float kind, out float alpha) {
       tn = mix(tn, nrm2(tRockN, rq, 0.11), wr);
     }
     n = normalize(n + vec3(tn.x, 0.0, tn.y) * mix(0.35, 0.8, wr));
+    // roughness map: grass and dirt matte, rock satin, sand by the water wet and glossy
+    float wet = 1.0 - smoothstep(uWaterY + 0.05, uWaterY + 0.9, vWorld.y);
+    rough = mix(mix(0.95, 0.62, wr), 0.22, wet * (1.0 - wr)) * (0.9 + 0.2 * m2);
+    base *= 1.0 - 0.35 * wet;       // wet ground is darker
+    // ambient occlusion: crevices of the normal map, folds of steep ground, shade of the noise field
+    cav = mix(0.62, 1.0, clamp(1.0 - length(tn.xy) * 0.9, 0.0, 1.0)) * mix(0.82, 1.0, m1) * (1.0 - 0.18 * smoothstep(0.25, 0.6, slope));
     float snow = smoothstep(uSnow - 1.5, uSnow + 1.5, vWorld.y + (m1 - 0.5) * 4.0) * smoothstep(0.55, 0.25, slope);
     base = mix(base, vec3(0.82, 0.85, 0.9), snow);
     base *= 0.85 + 0.3 * m1;
@@ -144,7 +171,7 @@ vec3 naturalShade(vec3 n, float kind, out float alpha) {
     #ifdef CUTOUT
     if (lf.a < 0.12) discard;
     #endif
-    alpha = smoothstep(0.2, 0.6, lf.a);
+    alpha = smoothstep(0.2, 0.6, lf.a); rough = 0.6;
     base = vColor / max(lum(vColor), 0.02) * lum(lf.rgb) * 0.5;
   } else if (kind == 1.0) {                    // inner crown volume and conifer needles
     vec3 w = vWorld * 3.3;
@@ -158,17 +185,35 @@ vec3 naturalShade(vec3 n, float kind, out float alpha) {
     vec3 an = abs(n);
     vec3 r = texture2D(tRock, vWorld.zy * 0.35).rgb * an.x + texture2D(tRock, vWorld.xz * 0.35).rgb * an.y + texture2D(tRock, vWorld.xy * 0.35).rgb * an.z;
     base = r / (an.x + an.y + an.z) * (vColor / max(lum(vColor), 0.02)) * 1.05;
+    rough = 0.55; cav = mix(0.7, 1.0, smoothstep(0.15, 0.6, lum(r)));
   } else {
     base *= 0.9 + 0.2 * vn(vWorld.xz * 2.7 + vWorld.y * 1.3);
   }
   float ndl = dot(n, uSunDir);
-  float diff = kind == 6.0 ? clamp(ndl * 0.6 + 0.4, 0.0, 1.0) : max(ndl, 0.0);
+  bool foliage = kind == 5.0 || kind == 1.0 || kind == 6.0;
+  // soft terminator; foliage wraps light round its edge (scattering inside the leaf)
+  float diff = foliage ? clamp((ndl + 0.5) / 1.5, 0.0, 1.0) : smoothstep(-0.08, 0.35, ndl) * max(ndl + 0.08, 0.0);
+  // soft directional shadows of the drifting clouds, cast along the sun
+  vec2 cp = vWorld.xz - uSunDir.xz / max(uSunDir.y, 0.25) * 25.0;
+  float cloudShade = 1.0 - 0.65 * clamp(uCloud * 1.4, 0.0, 1.0) * smoothstep(0.42, 0.72, fbm3(cp * 0.011 + vec2(uCloudT * 9.0, uCloudT * 4.0)));
   vec3 amb = mix(uAmbGround, uAmbSky, n.y * 0.5 + 0.5);
-  float ao = kind == 0.0 ? 1.0 : mix(0.55, 1.0, clamp(vLift / 3.0, 0.0, 1.0));
-  vec3 col = base * (amb * ao + uSunColor * diff * 1.15);
-  if (kind == 5.0 || kind == 1.0 || kind == 6.0) {   // light through leaves and blades when looking toward the sun
-    vec3 vd = normalize(vWorld - cameraPosition);
-    col += base * uSunColor * 0.6 * pow(max(dot(vd, uSunDir), 0.0), 4.0);
+  float ao = (kind == 0.0 ? 1.0 : mix(0.55, 1.0, clamp(vLift / 3.0, 0.0, 1.0))) * cav;
+  vec3 col = base * (amb * ao + uSunColor * diff * 1.15 * cloudShade);
+  vec3 vd = normalize(vWorld - cameraPosition), V = -vd;
+  // specular from the roughness map (normalised Blinn-Phong with Schlick fresnel)
+  vec3 hv = normalize(uSunDir + V);
+  float shin = mix(180.0, 6.0, rough);
+  float fr = 0.04 + 0.96 * pow(1.0 - max(dot(hv, V), 0.0), 5.0);
+  col += uSunColor * cloudShade * fr * (shin + 2.0) / 8.0 * pow(max(dot(n, hv), 0.0), shin) * max(ndl, 0.0) * (1.0 - rough) * 0.6;
+  if (foliage) col += base * vec3(1.0, 0.95, 0.7) * uSunColor * 0.75 * pow(max(dot(vd, uSunDir), 0.0), 4.0);   // subsurface: sun through leaves
+  // fresnel rim light: edges catch the sky, and the sun when it is behind them
+  float rim = pow(1.0 - max(dot(n, V), 0.0), 4.0);
+  col += rim * ao * (uAmbSky * 0.25 + uSunColor * 0.45 * pow(max(dot(vd, uSunDir), 0.0), 2.0)) * base / max(lum(base), 0.15) * 0.5;
+  // caustics: light thrown off the waves dances on the wet shore just above the water
+  float above = vWorld.y - uWaterY;
+  if (kind == 0.0 && above > -0.2 && above < 1.6) {
+    float cz = caustic(q * 0.55, uTime * 0.6) * (1.0 - smoothstep(0.0, 1.6, above)) * smoothstep(-0.2, 0.05, above);
+    col += uSunColor * cloudShade * cz * 0.55;
   }
   return col;
 }
@@ -219,32 +264,56 @@ void main() { vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz; gl_Pos
 const WATER_FS = /* glsl */`
 uniform vec3 uWater, uSky, uSunDir, uSunColor, uAccent;
 uniform float uFoam;
-uniform float uWaterTime, uWave, uNeon;
+uniform float uWaterTime, uWave, uNeon, uSkyOn, uSkyRot, uSkyMix;
+uniform sampler2D tSky;
 varying vec3 vWorld;
 ${GRADE}
 uniform vec3 uTop, uHorizon;
 void main() {
   vec2 p = vWorld.xz; float t = uWaterTime;
   if (uNatural > 0.5) {
-    vec2 d = vec2(0.0);
+    vec2 d = vec2(0.0); float hgt = 0.0;
     float dist = length(vWorld - cameraPosition);
-    for (int i = 0; i < 4; i++) {               // sum of travelling waves in four directions, longest first
-      float fi = float(i), a = fi * 2.39996 + 0.4, k = 0.18 * pow(1.7, fi), amp = 0.5 / pow(1.9, fi);
+    // ten travelling waves at golden-angle headings, longest first: smooth slopes with no grid pattern.
+    // Each wave fades out once it is smaller than a few pixels at this distance, so the far sea does not shimmer.
+    for (int i = 0; i < 10; i++) {
+      float fi = float(i), a = fi * 2.39996 + 0.4, k = 0.16 * pow(1.45, fi), amp = 1.5 / pow(1.5, fi);
+      amp *= 1.0 - smoothstep(0.25, 1.0, k * dist * 0.026);
+      if (amp < 0.002) break;
       vec2 dir = vec2(cos(a), sin(a));
-      d += dir * cos(dot(dir, p) * k + t * (1.2 + 0.35 * fi)) * k * amp;
+      float ph = dot(dir, p) * k + t * sqrt(9.8 * k) * 0.55 + fi * 1.7;
+      d += dir * cos(ph) * k * amp; hgt += sin(ph) * amp;
     }
-    d += (vec2(vn(p * 1.7 + t * 0.6), vn(p * 1.7 - t * 0.5 + 9.0)) - 0.5) * 0.35;
-    d *= 1.0 - 0.85 * smoothstep(40.0, 320.0, dist);   // calm the far sea: small ripples there only shimmer (aliasing)
+    vec2 q = mat2(0.8, -0.6, 0.6, 0.8) * p;       // a rotated, slow breakup so long rows of waves never line up
+    d += (vec2(vn(q * 0.9 + t * 0.25), vn(q * 0.9 - t * 0.21 + 9.0)) - 0.5) * 0.2 * (1.0 - smoothstep(50.0, 220.0, dist));
+    float near = 1.0 - smoothstep(6.0, 55.0, dist);   // wind ripples close to the ship, on rotated grids so no squares show
+    if (near > 0.0) {
+      vec2 q2 = mat2(0.6, 0.8, -0.8, 0.6) * p;
+      d += (vec2(vn(q * 3.3 + t * 0.9), vn(q * 3.3 - t * 0.8 + 3.0)) - 0.5) * 0.22 * near;
+      d += (vec2(vn(q2 * 7.9 - t * 1.4), vn(q2 * 7.9 + t * 1.2 + 5.0)) - 0.5) * 0.12 * near;
+    }
     vec3 n = normalize(vec3(-d.x * uWave, 1.0, -d.y * uWave));
     vec3 v = normalize(cameraPosition - vWorld);
-    vec3 r = reflect(-v, n);
+    vec3 r = reflect(-v, n); r.y = abs(r.y);
     vec3 refl = mix(mix(uHorizon, uTop, 0.45), uTop, pow(clamp(r.y, 0.0, 1.0), 0.5));
+    if (uSkyOn > 0.5) {                            // the sea mirrors the real sky photo (clouds included), softly blurred
+      float u = fract(atan(r.z, r.x) / 6.2831853 + 0.5 + uSkyRot);
+      float vv = clamp(asin(clamp(r.y, 0.0, 1.0)) / 1.5707963, 0.004, 0.996);
+      vec3 photo = textureLod(tSky, vec2(u, vv), 1.0 + 4.0 * smoothstep(25.0, 260.0, dist)).rgb;
+      if (uSkyMix > 0.001) photo = mix(photo, refl * (0.45 + 1.1 * dot(photo, vec3(0.2126, 0.7152, 0.0722))), uSkyMix);
+      refl = mix(refl, photo, smoothstep(0.01, 0.08, r.y));
+    }
     float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-    float spec = pow(max(dot(r, uSunDir), 0.0), 220.0) * 3.0 + pow(max(dot(r, uSunDir), 0.0), 24.0) * 0.12;
-    vec3 col = mix(uWater * 0.22, refl, fres) + uSunColor * spec;
+    float sr = max(dot(r, uSunDir), 0.0);
+    float spec = pow(sr, 400.0) * 5.0 + pow(sr, 60.0) * 0.35 + pow(sr, 8.0) * 0.05;   // sharp glints on a soft glitter path
+    vec3 deep = uWater * 0.18, shallow = uWater * vec3(0.55, 1.05, 1.0) * 0.9;
+    // light through the wave tops: crests facing away from the sun glow teal (subsurface scattering)
+    float sss = pow(max(dot(-v, uSunDir) * 0.5 + 0.5, 0.0), 3.0) * clamp(hgt * 0.35 + 0.35, 0.0, 1.0);
+    vec3 body = mix(deep, shallow, sss * (0.35 + 0.65 * (1.0 - n.y) * 6.0) * 0.6) * (0.6 + 0.4 * max(uSunDir.y, 0.0));
+    vec3 col = mix(body, refl, fres) + uSunColor * spec;
     if (uFoam > 0.01) {
-      float crest = smoothstep(0.62, 0.9, vn(p * 0.9 + vec2(t * 0.7, -t * 0.4)) * 0.6 + length(d) * 0.9);
-      col += vec3(0.85) * crest * uFoam * 0.35 * (1.0 - fres);
+      float crest = smoothstep(0.55, 0.95, hgt * 0.28 + vn(q * 0.7 + vec2(t * 0.5, -t * 0.3)) * 0.55);
+      col += vec3(0.88) * crest * uFoam * 0.42 * (1.0 - fres);
     }      // whitecaps: stormy (aroused, unpleasant) seas
     col = mix(col, airColor(vWorld, uFogColor, uSunDir, uSunColor), airF(vWorld));
     gl_FragColor = vec4(aces(grade(col) * 1.05), 1.0);
@@ -498,12 +567,29 @@ function plankTexture(): THREE.Texture | null {
 }
 /** Weathered sea-rock geometry: a subdivided icosahedron with smooth noise displacement (shared positions move
  * together, so no cracks), coloured dark and wet with algae below the waterline, lighter and dry above. */
+/** Welds the duplicated corners of a non-indexed geometry so displacement moves them together (no cracks). */
+function mergeVerticesLite(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const p = g.attributes.position as THREE.BufferAttribute, uv = g.attributes.uv as THREE.BufferAttribute;
+  const key = new Map<string, number>(), pos: number[] = [], uvs: number[] = [], idx: number[] = [];
+  for (let i = 0; i < p.count; i++) {
+    const k = `${p.getX(i).toFixed(4)},${p.getY(i).toFixed(4)},${p.getZ(i).toFixed(4)}`;
+    let j = key.get(k);
+    if (j === undefined) { j = pos.length / 3; key.set(k, j); pos.push(p.getX(i), p.getY(i), p.getZ(i)); uvs.push(uv.getX(i), uv.getY(i)); }
+    idx.push(j);
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  out.setIndex(idx);
+  return out;
+}
 function rockGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(1, 2);
+  const geo = mergeVerticesLite(new THREE.IcosahedronGeometry(1, 4));
   const p = geo.attributes.position as THREE.BufferAttribute, col = new Float32Array(p.count * 3);
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const r = 1 + 0.16 * Math.sin(3.1 * x + 1.7 * y) * Math.cos(2.3 * z + 0.4) + 0.08 * Math.sin(7.3 * x - 5.1 * z + 2.1 * y) + 0.05 * Math.cos(11 * y + 3 * x);
+    const r = 1 + 0.16 * Math.sin(3.1 * x + 1.7 * y) * Math.cos(2.3 * z + 0.4) + 0.08 * Math.sin(7.3 * x - 5.1 * z + 2.1 * y) + 0.05 * Math.cos(11 * y + 3 * x)
+      + 0.025 * Math.sin(23 * x + 17 * z) * Math.cos(19 * y - 7 * x) + 0.012 * Math.sin(41 * y + 37 * z);   // finer weathering
     p.setXYZ(i, x * r, y * r * (y > 0.55 ? 0.9 : 1), z * r);
     const yy = y * r, n = 0.5 + 0.5 * Math.sin(9 * x + 4 * z + 6 * y);
     const wet = clamp((0.05 - yy) / 0.5, 0, 1), dry = clamp((yy + 0.1) / 1.0, 0, 1);
@@ -599,7 +685,7 @@ export class World {
     uTop: { value: new THREE.Color() }, uHorizon: { value: new THREE.Color() }, uNight: { value: 0 },
     uNatural: { value: 1 }, uSnow: { value: 1e4 }, uCloud: { value: 0.3 }, uCloudT: { value: 0 }, uStorm: { value: 0 },
     uSkyRot: { value: 0 }, uSkyOn: { value: 0 }, uSkyMix: { value: 0 }, uMoonOn: { value: 0 }, uMoonDir: { value: MOON_DIR.clone() },
-    uMetT: { value: -1 }, uMetA: { value: new THREE.Vector3(0, 1, 0) }, uMetB: { value: new THREE.Vector3(0, 1, 0) }, uWaterY: { value: 0 }, uFoam: { value: 0 }, uFar: { value: 60 }, uSink: { value: 0 }, uEmerge: { value: 1 },
+    uMetT: { value: -1 }, uMetA: { value: new THREE.Vector3(0, 1, 0) }, uMetB: { value: new THREE.Vector3(0, 1, 0) }, uWaterY: { value: 0 }, uMist: { value: 0 }, uMistT: { value: 0 }, uFoam: { value: 0 }, uFar: { value: 60 }, uSink: { value: 0 }, uEmerge: { value: 1 },
     tGrass: { value: blankTexture() }, tGrassN: { value: flatNormal() }, tRock: { value: blankTexture() }, tRockN: { value: flatNormal() },
     tDirt: { value: blankTexture() }, tSand: { value: blankTexture() }, tBark: { value: blankTexture() }, tLeaves: { value: blankTexture() },
     tSky: { value: blankTexture() },
@@ -713,13 +799,16 @@ export class World {
 
   init(): boolean {
     try {
-      this.renderer = new THREE.WebGLRenderer({ antialias: (window.devicePixelRatio || 1) < 1.5, powerPreference: "high-performance" });
+      this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     } catch {
       return false;
     }
     // with multisampling (4 samples a pixel) native resolution is already smooth; supersampling on top of it cost
     // ~1.6x the pixels for little gain. Without multisampling (high-DPI screens) allow a little more.
-    this.baseMaxPR = this.renderer.getContext().getContextAttributes()?.antialias ? 1 : Math.min(window.devicePixelRatio || 1, 1.25);
+    // High-DPI phones now multisample too (rope, mast and horizon edges were visibly stair-stepped without it), and get
+    // up to 1.5x render scale so the water is not soft; adapt() still drops the scale if frames slow down.
+    const dpr = window.devicePixelRatio || 1, msaa = !!this.renderer.getContext().getContextAttributes()?.antialias;
+    this.baseMaxPR = msaa ? (dpr >= 2 ? 1.5 : 1) : Math.min(dpr, 1.25);
     this.maxPR = this.perf ? Math.min(this.baseMaxPR, 0.75) : this.baseMaxPR;
     this.pr = Math.min(this.maxPR, 1);         // start modest; adapt() raises it when frames are fast
     this.renderer.setPixelRatio(this.pr);
@@ -993,6 +1082,7 @@ export class World {
         t.anisotropy = aniso;
         t.needsUpdate = true;
         U[u].value = t;
+        if (this.rockMat && (u === "tRock" || u === "tRockN")) this.updateRockMat();
         this.libraryLoaded++;
       });
     }
@@ -1535,7 +1625,7 @@ export class World {
       const d: Discovery = { name: L.name, kind: L.kind, x: L.x, z: L.z, t: this.time, v: this.cur.v, a: this.cur.a };
       this.found.set(L.key, d);
       this.log.push(d);
-      this.showToast(L.name, this.log.length);
+      this.showToast(L.name, this.log.length, undefined, undefined, L);
       this.addLabel(L);
       this.onDiscover?.(d, this.log.length);
       if (this.goal?.key === L.key) this.goal = null;
@@ -1582,22 +1672,26 @@ export class World {
     this.labels.set(L.key, sp);
   }
 
-  showToast(name: string, n: number, kicker = "Discovered", sub = `${n} in the logbook · tap it to read its story`) {
+  showToast(name: string, n: number, kicker = "Discovered", sub = `${n} in the logbook · tap here to read its story`, story?: Landmark) {
     if (!this.toast) return;
     this.toast.textContent = "";
+    // a discovery card opens the landmark's story when tapped: far landmarks are hard to hit on a phone
+    this.toastStory = story ?? null;
+    this.toast.style.pointerEvents = story ? "auto" : "none";
+    this.toast.style.cursor = story ? "pointer" : "";
     const a = document.createElement("div");
     a.textContent = kicker;
-    a.style.cssText = "font:600 10px system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#ffd58a";
+    a.style.cssText = "font:600 11px var(--font-sans,system-ui),sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#ffd58a";
     const b = document.createElement("div");
     b.textContent = name;
-    b.style.cssText = "font:600 16px Georgia,'Times New Roman',serif;margin-top:1px";
+    b.style.cssText = "font:700 18px var(--font-display,Georgia),serif;margin-top:1px";
     const c = document.createElement("div");
     c.textContent = sub;
-    c.style.cssText = "font:11px system-ui,sans-serif;opacity:.8;margin-top:1px;max-width:320px";
+    c.style.cssText = "font:13px var(--font-sans,system-ui),sans-serif;opacity:.85;margin-top:2px;max-width:320px";
     this.toast.append(a, b, c);
     this.toast.style.opacity = "1";
     this.toast.style.transform = "translate(-50%, 0)";
-    this.toastTimer = 3;
+    this.toastTimer = story ? 6 : 3;
   }
 
   /** Seabirds circle the explorer: a flock when the state is pleasant, a few when it is not, almost none at night. */
@@ -1949,6 +2043,10 @@ export class World {
     // sky: cloud cover follows unpleasantness, storms need unpleasant + aroused; clouds move with arousal
     U.uCloud.value = clamp(0.22 + 0.55 * m * neg + 0.12 * m * ar * neg, 0, 0.95);
     U.uStorm.value = clamp(m * neg * ar * 1.6, 0, 1);
+    // sea mist rolls in on some calm, clear stretches: low arousal, no storm, waxing and waning over a few minutes
+    const mistWant = clamp((1 - ar) * (1 - U.uStorm.value) * 1.4 - 0.35, 0, 1) * clamp(Math.sin(this.time / 70) * 1.6 - 0.2, 0, 1) * (spec.style === "natural" ? 1 : 0);
+    U.uMist.value += (mistWant * 0.55 - U.uMist.value) * Math.min(1, dt * 0.15);
+    U.uMistT.value += dt * 0.05 * motion;
     if (R) {   // the chapter's realm (one of the six states) reshapes light, sky and sea
       const mixv = (x: number, y: number) => x + (y - x) * rw;
       U.uTint.value.set(U.uTint.value.x * mixv(1, R.tint[0]), U.uTint.value.y * mixv(1, R.tint[1]), U.uTint.value.z * mixv(1, R.tint[2]));
@@ -2072,7 +2170,7 @@ export class World {
     if (this.mapCanvas && (this.mapTick++ % 6 === 0)) { this.mapCanvas.hidden = this.mode !== "world" || !this.landRisen; this.drawMap(); }
     if (this.toast && this.toastTimer > 0) {
       this.toastTimer -= dt;
-      if (this.toastTimer <= 0) { this.toast.style.opacity = "0"; this.toast.style.transform = "translate(-50%, -8px)"; }
+      if (this.toastTimer <= 0) { this.toast.style.pointerEvents = "none"; this.toastStory = null; this.toast.style.opacity = "0"; this.toast.style.transform = "translate(-50%, -8px)"; }
     }
 
     this.updateWeather(dt, motion, v, a);
@@ -2155,7 +2253,20 @@ export class World {
   private calmMeter = 0;
   private regFrom: RealmName | null = null;
   private rockGeo: THREE.BufferGeometry | null = null;
-  private rockMat: THREE.Material | null = null;
+  private rockMat: THREE.MeshStandardMaterial | null = null;
+  /** Sea rock: photographed rock with its normal map, smooth shading, matte where dry and glossier where wet. */
+  private makeRockMat(): THREE.MeshStandardMaterial {
+    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0, normalScale: new THREE.Vector2(1.1, 1.1) });
+    this.rockMat = m; this.updateRockMat(); return m;
+  }
+  private updateRockMat() {
+    const m = this.rockMat; if (!m) return;
+    const U = this.U as unknown as Record<string, { value: THREE.Texture }>;
+    const set = (t: THREE.Texture) => { const c = t.clone(); c.repeat.set(3, 3); c.needsUpdate = true; return c; };
+    if (U.tRock.value.image && (U.tRock.value.image as HTMLImageElement).width > 4) m.map = set(U.tRock.value);
+    if (U.tRockN.value.image && (U.tRockN.value.image as HTMLImageElement).width > 4) m.normalMap = set(U.tRockN.value);
+    m.needsUpdate = true;
+  }
   /** Rocks dodged and hit, and each recovery from an unpleasant realm (seconds from entering it to calm). */
   dodges = 0;
   calmDodges = 0;
@@ -2234,7 +2345,7 @@ export class World {
     if (!ok) return false;
     if (!this.rockGeo) {
       this.rockGeo = rockGeometry();
-      this.rockMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+      this.rockMat = this.makeRockMat();
     }
     const g = new THREE.Group();
     const n = 3 + Math.floor(Math.random() * 3);
@@ -2679,12 +2790,13 @@ export class World {
   }
   /** A tap on the world: the landmark there, or null (tapped elsewhere). */
   onPick: ((L: Landmark | null) => void) | null = null;
+  private toastStory: Landmark | null = null;
   private hoverTick = 0;
 
   /** Compile every material the voyage can show later (ship parts, rocks, gates, sea life, leaf cards) while the
    * world loads: a shader program compiled the first time it comes into view stalls that frame by 50-200 ms. */
   private warmUp() {
-    if (!this.rockGeo) { this.rockGeo = rockGeometry(); this.rockMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }); }
+    if (!this.rockGeo) { this.rockGeo = rockGeometry(); this.rockMat = this.makeRockMat(); }
     this.ensureGateMats();
     const box = new THREE.BoxGeometry(0.01, 0.01, 0.01), tmp = new THREE.Group();
     tmp.add(new THREE.Mesh(this.rockGeo, this.rockMat!), ...this.gateMats.map(m => new THREE.Mesh(box, m)),
@@ -3055,6 +3167,7 @@ export class World {
       t.style.cssText = "position:absolute;left:50%;top:12px;transform:translate(-50%,-8px);opacity:0;transition:opacity .6s,transform .6s;" +
         "pointer-events:none;background:rgba(12,16,24,.82);color:#fff;padding:10px 18px;border-radius:12px;text-align:center;" +
         "border:1px solid rgba(255,213,138,.45);box-shadow:0 6px 24px rgba(0,0,0,.35);z-index:3;max-width:80%";
+      t.addEventListener("click", () => { if (this.toastStory) { this.onPick?.(this.toastStory); this.toastTimer = 0.01; } });
       this.toast = t;
     }
     if (!this.mapCanvas) {

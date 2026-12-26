@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use Emotif, please cite it as below."
+title: "Emotif: brain-only emotion decoding from a consumer EEG headset"
+authors:
+  - family-names: Jian
+    given-names: Ryan
+type: software
+version: 2.0.0
+date-released: 2026-12-24
+license: MIT
+repository-code: "https://github.com/RJ2020bro/emotif"
+keywords: [EEG, emotion recognition, artifact removal, neurofeedback, brain-computer interface]
