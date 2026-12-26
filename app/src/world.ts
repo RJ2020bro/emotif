@@ -864,9 +864,9 @@ export class World {
     this.buildArmScene();
 
     this.setSpec(this.specV);
+    this.updateEnv(true);   // before warmUp, so the PBR materials compile with the environment map they will use
     this.warmUp();
     this.gfx.warm();
-    this.updateEnv(true);
     // VR: the camera rides a rig; on a headset the rig stands you on the deck and your head moves the view
     this.renderer.xr.enabled = true;
     this.scene.add(this.rig);
@@ -1498,7 +1498,7 @@ export class World {
     this.ship.add(this.lanternLight);
     this.foamTex = foamTexture();
     const foam = this.foamMat = glow(new THREE.MeshBasicMaterial({ map: this.foamTex, vertexColors: true, transparent: true, depthWrite: false, fog: true, side: THREE.DoubleSide,
-      color: this.foamTex ? 0xffffff : 0xe8eef2, opacity: this.foamTex ? 0.9 : 0.35 }), 1.3);   // (keeps its white through the tone curve)
+      color: this.foamTex ? 0xffffff : 0xe8eef2, opacity: this.foamTex ? 0.9 : 0.35 }), 1.15);   // (keeps its white through the tone curve)
     this.wakes = [new Ribbon(70, foam, 0.55, 0.35, 0, 7), new Ribbon(30, foam, 0.25, 0.25, 1.1, 2.6), new Ribbon(30, foam, 0.25, 0.25, 1.1, 2.6)];
     for (const r of this.wakes) { r.mesh.renderOrder = 2; this.scene.add(r.mesh); }
     const N = 90, pos = new Float32Array(N * 3).fill(0);
@@ -2823,7 +2823,9 @@ export class World {
     this.ensureGateMats();
     const box = new THREE.BoxGeometry(0.01, 0.01, 0.01), tmp = new THREE.Group();
     tmp.add(new THREE.Mesh(this.rockGeo, this.rockMat!), ...this.gateMats.map(m => new THREE.Mesh(box, m)),
-      new THREE.Mesh(box, this.chunkMat), new THREE.Mesh(box, this.leafMat));
+      new THREE.Mesh(box, this.chunkMat), new THREE.Mesh(box, this.leafMat),
+      // sea rocks and gate pillars are drawn instanced (graphics.ts): their instanced programs too
+      instanced(this.rockGeo, this.rockMat!, [new THREE.Matrix4()]), instanced(box, this.gateMats[0], [new THREE.Matrix4()]));
     this.scene.add(tmp);
     const hidden: THREE.Object3D[] = [];
     this.scene.traverse(o => { if (!o.visible) { hidden.push(o); o.visible = true; } });
