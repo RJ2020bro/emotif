@@ -16,6 +16,7 @@ import { CLEAR_RADIUS, CLEAR_SEC, Dwell, Isles, isCalm, parseImprints, type Impr
 import { imprintGeometry } from "./isles3d";
 import { CHUNK, REGION, LANDMARK_INFO, Terrain, buildChunk, type ChunkGeometry, type ChunkMood, type Culture, type Landmark } from "./terrain";
 import { DEFAULT_SPEC, validateSpec, type Weather, type WorldSpec } from "./worldspec";
+import { Graphics, POST_UNIFORMS, clothMaps, displayReferred, glow, instanced, instancedGlow, pickTier, plankMaps, probeSignals, rockRoughnessMap, trs, type PBRMaps } from "./graphics";
 
 const PAL = { // [sky top, horizon, ground low, ground high, accent]
   happy: ["#4c86c9", "#f6d3a1", "#7c9a52", "#c9c27a", "#f2a541"],
@@ -47,6 +48,9 @@ float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
 float fbm3(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 3; i++) { s += a * vn(p); p = p * 2.03 + vec2(17.1, 9.2); a *= 0.5; } return s / 0.875; }
 float fbm4(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * vn(p); p = p * 2.03 + vec2(17.1, 9.2); a *= 0.5; } return s / 0.9375; }
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+// with the HDR post pass on (graphics.ts) the frame is tone-mapped once at the end, after bloom; otherwise here
+uniform float uPost;
+vec3 tone(vec3 c) { return uPost > 0.5 ? c : aces(c); }
 uniform float uNatural;
 // natural style: aerial perspective (fog brightens toward the sun) and less fog high up
 uniform float uMist, uMistT;   // low drifting sea mist on some calm stretches (0 = none)
@@ -115,7 +119,7 @@ void main() {
 }`;
 const CHUNK_FS = /* glsl */`
 uniform vec3 uSunDir, uSunColor, uAmbSky, uAmbGround, uAccent;
-uniform float uGlow, uBloom, uBlock, uToon, uNeon, uSnow, uWaterY, uTime, uCloud, uCloudT;
+uniform float uGlow, uBloom, uBlock, uToon, uNeon, uSnow, uWaterY, uTime, uCloud, uCloudT, uDetail;
 uniform sampler2D tGrass, tGrassN, tRock, tRockN, tDirt, tSand, tBark, tLeaves;
 varying vec3 vColor; varying vec3 vNormal; varying vec3 vWorld; varying float vKind; varying float vLift; varying vec2 vUv;
 varying float vM1;
@@ -147,7 +151,14 @@ vec3 naturalShade(vec3 n, float kind, out float alpha) {
     base = grass * mix(vec3(1.0), clamp(tint * lum(grass) / max(lum(grass), 1e-3), 0.0, 2.0), 0.45);
     vec3 tn = nrm2(tGrassN, q, 0.16);
     if (wd > 0.003) base = mix(base, texture2D(tDirt, q * 0.12).rgb, wd);
-    if (ws > 0.003) base = mix(base, texture2D(tSand, q * 0.14).rgb, ws);
+    if (ws > 0.003) {
+      base = mix(base, texture2D(tSand, q * 0.14).rgb, ws);
+      if (uDetail > 0.5) {   // wind ripples in the dry sand (a procedural normal), not on the wet strip at the water
+        vec2 rq = q * 1.6 + vec2(vn(q * 0.3) * 4.0, vn(q * 0.3 + 7.1) * 2.0);
+        float dry = smoothstep(uWaterY + 0.5, uWaterY + 1.1, vWorld.y);
+        tn.xy += vec2(0.93, 0.36) * sin(rq.x * 2.3 + rq.y * 0.9) * 0.5 * ws * dry;
+      }
+    }
     if (wr > 0.003) {
       vec2 rq = vec2(q.x + q.y, vWorld.y);
       base = mix(base, tex2(tRock, rq, 0.11) * vec3(0.95, 0.93, 0.9), wr);
@@ -224,7 +235,7 @@ void main() {
     float alpha;
     vec3 c = naturalShade(n, kind, alpha);
     c = mix(c, airColor(vWorld, uFogColor, uSunDir, uSunColor), max(airF(vWorld), farF(vWorld)));
-    gl_FragColor = vec4(aces(grade(c) * 1.05), alpha);
+    gl_FragColor = vec4(tone(grade(c) * 1.05), alpha);
     #include <colorspace_fragment>
     return;
   }
@@ -244,7 +255,7 @@ void main() {
       col *= 1.0 - 0.22 * (1.0 - smoothstep(0.0, 0.02 + fwidth(e) * 1.5, e));
     }
   }
-  if (kind == 2.0) col = mix(col, base * 1.4, clamp(0.45 + 0.55 * uGlow, 0.0, 1.0));
+  if (kind == 2.0) col = mix(col, base * 1.4 * (1.0 + 0.9 * uPost), clamp(0.45 + 0.55 * uGlow, 0.0, 1.0));   // brighter under the HDR pass: it blooms
   if (uNeon > 0.5) {
     vec2 gp = vWorld.xz * 0.25;
     vec2 g = abs(fract(gp - 0.5) - 0.5) / max(fwidth(gp), vec2(1e-4));
@@ -253,7 +264,7 @@ void main() {
     float cy = vWorld.y * 0.25;
     float cl = (1.0 - min(abs(fract(cy - 0.5) - 0.5) / max(fwidth(cy), 1e-4), 1.0)) * 0.4 * near;
     float rim = pow(1.0 - abs(dot(n, normalize(cameraPosition - vWorld))), 3.0);
-    col = col * 0.6 + uAccent * (max(line, cl) * 0.95 + rim * 0.3);
+    col = col * 0.6 + uAccent * (max(line, cl) * 0.95 * (1.0 + 1.6 * uPost) + rim * 0.3);   // the grid lines bloom under the HDR pass
   }
   gl_FragColor = vec4(grade(mix(col, uFogColor, max(fogF(vWorld), farF(vWorld)))), 1.0);
   #include <colorspace_fragment>
@@ -266,6 +277,7 @@ uniform vec3 uWater, uSky, uSunDir, uSunColor, uAccent;
 uniform float uFoam;
 uniform float uWaterTime, uWave, uNeon, uSkyOn, uSkyRot, uSkyMix;
 uniform sampler2D tSky;
+uniform sampler2D tRefl; uniform mat4 uReflMat; uniform float uReflOn;
 varying vec3 vWorld;
 ${GRADE}
 uniform vec3 uTop, uHorizon;
@@ -303,6 +315,13 @@ void main() {
       if (uSkyMix > 0.001) photo = mix(photo, refl * (0.45 + 1.1 * dot(photo, vec3(0.2126, 0.7152, 0.0722))), uSkyMix);
       refl = mix(refl, photo, smoothstep(0.01, 0.08, r.y));
     }
+    if (uReflOn > 0.001) {                         // planar reflection: the islands and the ship mirrored in the sea (faded by uReflOn)
+      vec4 rc = uReflMat * vec4(vWorld, 1.0);
+      vec2 ruv = rc.xy / rc.w + d * uWave * 0.05 * (1.0 - smoothstep(40.0, 320.0, dist));   // the waves bend it
+      vec4 pr = texture2D(tRefl, ruv);
+      float edge = smoothstep(0.0, 0.03, ruv.x) * smoothstep(1.0, 0.97, ruv.x) * smoothstep(0.0, 0.03, ruv.y) * smoothstep(1.0, 0.97, ruv.y);
+      refl = mix(refl, refl * (1.0 - pr.a * edge) + pr.rgb * edge, uReflOn);
+    }
     float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
     float sr = max(dot(r, uSunDir), 0.0);
     float spec = pow(sr, 400.0) * 5.0 + pow(sr, 60.0) * 0.35 + pow(sr, 8.0) * 0.05;   // sharp glints on a soft glitter path
@@ -316,7 +335,7 @@ void main() {
       col += vec3(0.88) * crest * uFoam * 0.42 * (1.0 - fres);
     }      // whitecaps: stormy (aroused, unpleasant) seas
     col = mix(col, airColor(vWorld, uFogColor, uSunDir, uSunColor), airF(vWorld));
-    gl_FragColor = vec4(aces(grade(col) * 1.05), 1.0);
+    gl_FragColor = vec4(tone(grade(col) * 1.05), 1.0);
     #include <colorspace_fragment>
     return;
   }
@@ -398,7 +417,7 @@ void main() {
       float dist = length(d - (tl + ab * s));
       c += vec3(0.9, 0.95, 1.0) * smoothstep(0.0022, 0.0, dist) * s * s * sin(3.14159 * uMetT) * uNight * (1.0 - uCloud);
     }
-    gl_FragColor = vec4(aces(grade(c) * 1.05), 1.0);
+    gl_FragColor = vec4(tone(grade(c) * 1.05), 1.0);
     #include <colorspace_fragment>
     return;
   }
@@ -533,38 +552,6 @@ function blankTexture(): THREE.Texture {
   t.needsUpdate = true;
   return t;
 }
-/** Ship planking, drawn once: 6 planks per world unit with staggered butt joints, caulked seams and grain.
- * Shape and extrude UVs are in world units, so one repeat is one unit of deck or hull. Null outside a browser. */
-function plankTexture(): THREE.Texture | null {
-  if (typeof document === "undefined") return null;
-  const N = 256, P = 6, c = document.createElement("canvas");
-  c.width = c.height = N;
-  const g = c.getContext("2d");
-  if (!g) return null;
-  let seed = 7;
-  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-  const ph = N / P;
-  for (let k = 0; k < P; k++) {
-    const y0 = k * ph, tone = 0.86 + 0.22 * rnd();
-    g.fillStyle = `rgb(${Math.round(176 * tone)},${Math.round(132 * tone)},${Math.round(88 * tone)})`;
-    g.fillRect(0, y0, N, ph);
-    for (let q = 0; q < 14; q++) {   // grain: long faint streaks along the plank
-      g.strokeStyle = `rgba(${rnd() < 0.5 ? "70,45,25" : "235,200,150"},${0.05 + 0.07 * rnd()})`;
-      g.lineWidth = 0.6 + rnd();
-      const yy = y0 + 2 + rnd() * (ph - 4);
-      g.beginPath(); g.moveTo(0, yy); g.bezierCurveTo(N * 0.3, yy + (rnd() - 0.5) * 3, N * 0.7, yy + (rnd() - 0.5) * 3, N, yy); g.stroke();
-    }
-    g.fillStyle = "rgba(48,30,18,0.85)";   // caulked seam and a butt joint, staggered plank to plank
-    g.fillRect(0, y0, N, 1.6);
-    const jx = ((k * 0.37 + 0.13) % 1) * N;
-    g.fillRect(jx, y0, 1.6, ph);
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
-  return t;
-}
 /** Weathered sea-rock geometry: a subdivided icosahedron with smooth noise displacement (shared positions move
  * together, so no cracks), coloured dark and wet with algae below the waterline, lighter and dry above. */
 /** Welds the duplicated corners of a non-indexed geometry so displacement moves them together (no cracks). */
@@ -612,6 +599,9 @@ export const SKIES: Record<WorldSpec["time"], string[]> = {
 };
 const assets = (): Record<string, string> => ((globalThis as { __EMOTIF_ASSETS?: Record<string, string> }).__EMOTIF_ASSETS ?? {});
 
+/** Ship materials: physically based on the medium and high tiers, Lambert (as before) on the low tier. */
+type ShipMat = THREE.MeshStandardMaterial | THREE.MeshLambertMaterial;
+
 const S = 0.06;           // world units per millimetre for the arm twin
 const PEDESTAL = 6;       // pedestal height (world units)
 const SHOULDER_MM = 126;  // base plate to shoulder joint (firmware ARM_L1_LENGTH_MM)
@@ -655,12 +645,13 @@ export class World {
     this.perf = on;
     this.maxPR = on ? Math.min(this.baseMaxPR, 0.75) : this.baseMaxPR;
     this.radius = on ? Math.min(RADIUS, 2) : RADIUS;
-    if (this.ok && this.pr > this.maxPR) { this.pr = this.maxPR; this.renderer.setPixelRatio(this.pr); this.resize(); }
+    // the plain render and the Lambert ship: the governor's ladder is rebuilt without any effect to raise again
+    if (this.ok && this.gfx) { this.gfx.configure(this.maxPR, on); this.applyPBR(this.gfx.pbr); this.applyRung(true); }
   }
   private pr = 1;
-  private frameEma = 1 / 60;
-  private slowFor = 0;
-  private fastFor = 0;
+  /** Quality tier, effects and the governor that sheds them (graphics.ts). */
+  private gfx: Graphics | null = null;
+  get graphics() { return this.gfx?.state ?? null; }
   private dummy = new THREE.Object3D();
 
   // inner world
@@ -689,6 +680,9 @@ export class World {
     tGrass: { value: blankTexture() }, tGrassN: { value: flatNormal() }, tRock: { value: blankTexture() }, tRockN: { value: flatNormal() },
     tDirt: { value: blankTexture() }, tSand: { value: blankTexture() }, tBark: { value: blankTexture() }, tLeaves: { value: blankTexture() },
     tSky: { value: blankTexture() },
+    // graphics.ts: tone mapping moved to the post pass, procedural detail, and the sea's planar reflection
+    uPost: { value: 0 }, uDetail: { value: 0 },
+    tRefl: { value: null as THREE.Texture | null }, uReflMat: { value: new THREE.Matrix4() }, uReflOn: { value: 0 },
   };
   private brainState: string | null = null;            // dominant personal state (states.ts), if any
   private skies = new Map<string, SkyInfo>();
@@ -744,7 +738,31 @@ export class World {
   private sprayV!: Float32Array;   // per particle: vx, vy, vz, life left
   private shipParts: Record<string, THREE.Object3D> = {};
   private sailBands!: THREE.Group;
-  private hullMat!: THREE.MeshLambertMaterial;
+  private hullMat!: ShipMat;
+  private plankPBR: PBRMaps | null = null;
+  /** Each ship material's twin (physically based <-> Lambert), for switching with performance mode. */
+  private shipTwins = new Map<THREE.Material, ShipMat>();
+  private rockRough: THREE.Texture | null = null;
+  /** Physically based ship and rock materials on or off (performance mode switches them at run time). */
+  private applyPBR(on: boolean) {
+    if (this.ship) this.ship.traverse(o => {
+      const m = o as THREE.Mesh;
+      if (!(m instanceof THREE.Mesh) || Array.isArray(m.material)) return;
+      const cur = m.material as ShipMat, tw = this.shipTwins.get(cur);
+      if (!tw || (cur instanceof THREE.MeshStandardMaterial) === on) return;
+      tw.color.copy(cur.color); tw.emissive.copy(cur.emissive); tw.map = cur.map; tw.needsUpdate = true;
+      if (tw instanceof THREE.MeshStandardMaterial) {   // the hull's skin / planks state (updateShipLook) follows the map
+        const P = this.plankPBR, planked = !!tw.map && tw.map === this.planks;
+        if (tw.normalMap === P?.normalMap || tw.roughnessMap === P?.roughnessMap || planked) {
+          tw.normalMap = planked ? P?.normalMap ?? null : null; tw.roughnessMap = planked ? P?.roughnessMap ?? null : null; tw.roughness = planked ? 1 : tw.roughness;
+        }
+      }
+      m.material = tw;
+      if (cur === this.hullMat) this.hullMat = tw;
+    });
+    const r = this.rockMat;
+    if (r) { r.roughnessMap = on ? (this.rockRough ??= rockRoughnessMap()) : null; r.roughness = on ? 1 : 0.82; r.needsUpdate = true; }
+  }
   private reef = 1;
   private shipMode = false;
   private hemi!: THREE.HemisphereLight;
@@ -798,8 +816,13 @@ export class World {
   private moodDisc!: THREE.Mesh;
 
   init(): boolean {
+    // quality tier from device signals (or ?quality=low|medium|high), read from a throwaway context first: a
+    // canvas that will show the HDR post pass needs no multisampling of its own (the post pass resolves its own
+    // multisampled target); the plain render (low tier, performance mode) keeps the multisampled canvas
+    const sig = probeSignals(location.search, this.perf);
+    const canvasAA = pickTier(sig).tier === "low";
     try {
-      this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+      this.renderer = new THREE.WebGLRenderer({ antialias: canvasAA, powerPreference: "high-performance" });
     } catch {
       return false;
     }
@@ -807,10 +830,14 @@ export class World {
     // ~1.6x the pixels for little gain. Without multisampling (high-DPI screens) allow a little more.
     // High-DPI phones now multisample too (rope, mast and horizon edges were visibly stair-stepped without it), and get
     // up to 1.5x render scale so the water is not soft; adapt() still drops the scale if frames slow down.
-    const dpr = window.devicePixelRatio || 1, msaa = !!this.renderer.getContext().getContextAttributes()?.antialias;
-    this.baseMaxPR = msaa ? (dpr >= 2 ? 1.5 : 1) : Math.min(dpr, 1.25);
+    // the tier caps the render scale at 2 / 1.5 / 1; edges are multisampled either by the canvas or by the HDR target
+    this.gfx = new Graphics(this.renderer, sig);
+    const dpr = window.devicePixelRatio || 1, msaa = !!this.renderer.getContext().getContextAttributes()?.antialias || (!canvasAA && sig.samples > 0);
+    Object.assign(this.U, this.gfx.reflU);
+    this.baseMaxPR = Math.min(msaa ? (dpr >= 2 ? 1.5 : 1) : Math.min(dpr, 1.25), this.gfx.prCap());
     this.maxPR = this.perf ? Math.min(this.baseMaxPR, 0.75) : this.baseMaxPR;
-    this.pr = Math.min(this.maxPR, 1);         // start modest; adapt() raises it when frames are fast
+    this.gfx.configure(this.maxPR, this.perf);
+    this.pr = this.gfx.gov.rung.pr;            // start modest (at most 1x); the governor raises it when frames are fast
     this.renderer.setPixelRatio(this.pr);
     this.startWorker();
     const el = this.renderer.domElement;
@@ -866,7 +893,10 @@ export class World {
     this.buildArmScene();
 
     this.setSpec(this.specV);
+    this.updateEnv(true);   // before warmUp, so the PBR materials compile with the environment map they will use
     this.warmUp();
+    this.gfx.warm();
+    this.applyRung(true);
     // VR: the camera rides a rig; on a headset the rig stands you on the deck and your head moves the view
     this.renderer.xr.enabled = true;
     this.scene.add(this.rig);
@@ -1008,7 +1038,7 @@ export class World {
     const ctx = c.getContext("2d")!;
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.25), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, fog: false }));
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.25), displayReferred(new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, fog: false })));
     mesh.position.set(0, 1.0, -1.1);
     mesh.rotation.x = -0.45;
     mesh.renderOrder = 10;
@@ -1160,8 +1190,9 @@ export class World {
     this.dotTex = dotTex;
 
     // explorer: a soft light with a halo
-    this.orb = new THREE.Mesh(new THREE.SphereGeometry(0.7, 24, 16), new THREE.MeshBasicMaterial({ color: 0xffffff }));
-    this.halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTex, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }));
+    // (emissive parts are glow() materials: brighter under the HDR pass, so they bloom; graphics.ts)
+    this.orb = new THREE.Mesh(new THREE.SphereGeometry(0.7, 24, 16), glow(new THREE.MeshBasicMaterial({ color: 0xffffff }), 3));
+    this.halo = new THREE.Sprite(glow(new THREE.SpriteMaterial({ map: dotTex, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending })));
     this.halo.scale.set(5, 5, 1);
     this.orb.add(this.halo);
     this.scene.add(this.orb);
@@ -1178,9 +1209,9 @@ export class World {
     this.birds.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.birds.count = 0;
     this.scene.add(this.birds);
-    this.ring = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.07, 8, 48), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, depthWrite: false }));
+    this.ring = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.07, 8, 48), glow(new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, depthWrite: false }), 2));
     this.ring.visible = false;
-    this.spark = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTex, color: new THREE.Color("#ffc46b"), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    this.spark = new THREE.Sprite(glow(new THREE.SpriteMaterial({ map: dotTex, color: new THREE.Color("#ffc46b"), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })));
     this.spark.scale.set(4, 4, 1);
     this.spark.visible = false;
     this.scene.add(this.spark);
@@ -1189,7 +1220,7 @@ export class World {
     // beacons: one per second of session, left along the explorer's path
     // the wake: small floating lights on the water, additive so they glow against the sea and fade into the fog
     this.beacons = new THREE.InstancedMesh(new THREE.SphereGeometry(0.32, 12, 6),
-      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false }), this.beaconMax);
+      glow(new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false }), 1.6), this.beaconMax);
     this.beacons.count = 0;
     this.beacons.frustumCulled = false;
     this.beacons.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -1202,7 +1233,7 @@ export class World {
       this.pVel[i] = 0.7 + 0.6 * Math.random();
     }
     pg.setAttribute("position", new THREE.BufferAttribute(pp, 3));
-    this.pMat = new THREE.PointsMaterial({ size: 0.3, map: dotTex, transparent: true, opacity: 0, depthWrite: false });
+    this.pMat = glow(new THREE.PointsMaterial({ size: 0.3, map: dotTex, transparent: true, opacity: 0, depthWrite: false }), 1.3);
     this.points = new THREE.Points(pg, this.pMat);
     this.points.frustumCulled = false;
     this.scene.add(this.points);
@@ -1212,8 +1243,11 @@ export class World {
   // ---------------------------------------------------------------- sea life: each realm has its own creatures
   private life: Record<string, THREE.Group> = {};
   private lifeW: Record<string, number> = {};
-  private lanterns: THREE.Mesh[] = [];
+  private lanterns: THREE.Object3D[] = [];
+  private lanternBoxes!: THREE.InstancedMesh;
+  private lanternGlows!: THREE.InstancedMesh;
   private dolphins: THREE.Group[] = [];
+  private pod!: THREE.InstancedMesh;
   private whale!: THREE.Group;
   private whaleSpout!: THREE.Sprite;
   private whaleT0 = -1;          // start of the current surfacing, or -1
@@ -1260,13 +1294,16 @@ export class World {
   private buildSeaLife() {
     const std = (c: number, e = 0) => new THREE.MeshLambertMaterial({ color: c, emissive: e, transparent: true });
     // dolphins
+    // (the pod is one instanced draw; this.dolphins hold each one's pose)
     const dg = new THREE.Group(), dolphin = dolphinGeometry();
     for (let i = 0; i < 4; i++) {
       const d = new THREE.Group();
-      d.add(new THREE.Mesh(dolphin, new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true })));
       d.scale.setScalar(1.05 + 0.1 * (i % 2));
-      dg.add(d); this.dolphins.push(d);
+      this.dolphins.push(d);
     }
+    this.pod = instanced(dolphin, new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true }), this.dolphins.map(() => new THREE.Matrix4()), true);
+    this.pod.frustumCulled = false;
+    dg.add(this.pod);
     // a humpback that sometimes surfaces off the beam in open water, blows, and dives with its flukes up
     const wg = new THREE.Group();
     wg.add(new THREE.Mesh(whaleGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true })));
@@ -1292,7 +1329,7 @@ export class World {
     const bulk = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), um); bulk.scale.set(13, 22, 11); bulk.position.y = 4;
     ug.add(bulk);
     for (const s of [-1, 1]) {
-      const eye = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.dotTex, color: 0xcfe6ff, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending }));
+      const eye = new THREE.Sprite(glow(new THREE.SpriteMaterial({ map: this.dotTex, color: 0xcfe6ff, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending }), 2));
       eye.position.set(s * 4.5, 22, 12); eye.scale.set(3, 3, 1); ug.add(eye);
     }
     // the ferryman: a narrow dark boat, a hooded figure with a pole and a lantern
@@ -1301,16 +1338,16 @@ export class World {
     const fig = new THREE.Mesh(new THREE.ConeGeometry(0.55, 2.2, 8), robe); fig.position.set(-1.6, 1.6, 0); fg.add(fig);
     const hood = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), robe); hood.position.set(-1.6, 2.85, 0); fg.add(hood);
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 5, 6), fw); pole.position.set(-1.2, 2, 0.3); pole.rotation.z = 0.35; fg.add(pole);
-    const lamp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.dotTex, color: 0xffc46b, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const lamp = new THREE.Sprite(glow(new THREE.SpriteMaterial({ map: this.dotTex, color: 0xffc46b, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })));
     lamp.position.set(2.6, 1.6, 0); lamp.scale.set(2.2, 2.2, 1); fg.add(lamp);
     // floating lanterns (tōrō nagashi)
+    // (two instanced draws for all 22: the paper boxes and their glow cards, where there were 44 draws)
     const lg = new THREE.Group(), box = new THREE.BoxGeometry(0.55, 0.65, 0.55);
-    for (let i = 0; i < 22; i++) {
-      const l = new THREE.Mesh(box, new THREE.MeshBasicMaterial({ color: 0xffb35c, transparent: true }));
-      const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.dotTex, color: 0xffa04a, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending }));
-      glow.scale.set(2.4, 2.4, 1); l.add(glow);
-      lg.add(l); this.lanterns.push(l);
-    }
+    for (let i = 0; i < 22; i++) this.lanterns.push(new THREE.Object3D());
+    this.lanternBoxes = instanced(box, glow(new THREE.MeshBasicMaterial({ color: 0xffb35c, transparent: true }), 2.2), this.lanterns.map(() => new THREE.Matrix4()), true);
+    this.lanternGlows = instancedGlow(this.dotTex, 0xffa04a, 22, 2.4, 0.5);
+    this.lanternBoxes.frustumCulled = false;
+    lg.add(this.lanternBoxes, this.lanternGlows);
     this.life = { calm: dg, stress: sg, anxiety: ug, low_mood: fg, drowsy: lg };
     for (const [k, g] of Object.entries(this.life)) { g.visible = false; this.lifeW[k] = 0; this.scene.add(g); }
   }
@@ -1332,7 +1369,9 @@ export class World {
         const arc = Math.sin(ph * Math.PI * 2);   // leap out (positive), then swim under
         d.position.set(x, wy - 1.2 + Math.max(-0.6, arc) * 2.6, z);
         d.rotation.set(0, -this.heading, Math.cos(ph * Math.PI * 2) * 0.9, "YXZ");
+        d.updateMatrix(); this.pod.setMatrixAt(i, d.matrix);
       });
+      if (k === "calm") this.pod.instanceMatrix.needsUpdate = true;
       if (k === "stress") {
         const [x, z] = at(40, -18);
         g.position.set(x, wy - 0.4 + Math.sin(t * 0.8 * motion) * 0.5, z);
@@ -1352,7 +1391,9 @@ export class World {
       if (k === "drowsy") this.lanterns.forEach((l, i) => {
         const a = i * 2.4, r = 9 + (i % 7) * 4.5, [x, z] = at(Math.cos(a) * r + 8, Math.sin(a) * r);
         l.position.set(x, wy + 0.3 + Math.sin(t * 1.1 + i) * 0.08, z);
+        l.updateMatrix(); this.lanternBoxes.setMatrixAt(i, l.matrix); this.lanternGlows.setMatrixAt(i, l.matrix);
       });
+      if (k === "drowsy") { this.lanternBoxes.instanceMatrix.needsUpdate = true; this.lanternGlows.instanceMatrix.needsUpdate = true; }
     }
   }
 
@@ -1365,14 +1406,26 @@ export class World {
     const hullG = new THREE.ExtrudeGeometry(sh, { depth: 0.9, bevelEnabled: true, bevelThickness: 0.35, bevelSize: 0.3, bevelSegments: 3, curveSegments: 10 });
     hullG.rotateX(-Math.PI / 2);
     hullG.translate(0, -0.75, 0);
-    const planks = this.planks = plankTexture();
-    const wood = new THREE.MeshLambertMaterial({ color: 0x7a5434, emissive: 0x1e140c });
-    const hullWood = new THREE.MeshLambertMaterial({ color: planks ? 0xd9b899 : 0x7a5434, emissive: 0x1e140c, map: planks });
+    // physically based materials (graphics.ts): procedural plank colour, normal and roughness maps; the sky's
+    // environment map gives the wood its sheen and the iron its glint (medium and high tiers)
+    const pbr = this.plankPBR = plankMaps(), planks = this.planks = pbr?.map ?? null;
+    // on the low tier (and in performance mode) the ship keeps the cheaper Lambert materials it had (colour and
+    // plank map only), so a slow device pays what it paid before; each material has both twins (applyPBR swaps)
+    const pbrOn = !!this.gfx && this.gfx.pbr;
+    const std = (o: THREE.MeshStandardMaterialParameters): ShipMat => {
+      const s = new THREE.MeshStandardMaterial({ metalness: 0, roughness: 0.8, envMapIntensity: 0.55, ...o });
+      const l = new THREE.MeshLambertMaterial(Object.fromEntries(Object.entries({ color: o.color, emissive: o.emissive, map: o.map, side: o.side })
+        .filter(([, v]) => v !== undefined)) as THREE.MeshLambertMaterialParameters);
+      this.shipTwins.set(s, l); this.shipTwins.set(l, s);
+      return pbrOn ? s : l;
+    };
+    const wood = std({ color: 0x7a5434, emissive: 0x1e140c, roughness: 0.72 });
+    const hullWood = std({ color: planks ? 0xd9b899 : 0x7a5434, emissive: 0x1e140c, map: planks, normalMap: pbr?.normalMap ?? null, roughnessMap: pbr?.roughnessMap ?? null, roughness: 1, normalScale: new THREE.Vector2(0.8, 0.8) });
     const hull = new THREE.Mesh(hullG, hullWood);
     const deckG = new THREE.ShapeGeometry(sh, 10);
     deckG.rotateX(-Math.PI / 2);
     deckG.translate(0, 0.17, 0);
-    const deck = new THREE.Mesh(deckG, new THREE.MeshLambertMaterial({ color: planks ? 0xffffff : 0xb08a5c, map: planks }));
+    const deck = new THREE.Mesh(deckG, std({ color: planks ? 0xffffff : 0xb08a5c, map: planks, normalMap: pbr?.normalMap ?? null, roughnessMap: pbr?.roughnessMap ?? null, roughness: 1 }));
     deck.scale.set(0.92, 1, 0.88);
     const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, MAST + 0.4, 8), wood);
     mast.position.set(0.3, MAST / 2, 0);
@@ -1384,7 +1437,9 @@ export class World {
     for (let i = 0; i < sp.count; i++) { const u = sp.getX(i) / 1.45, v = sp.getY(i) / 1.25; sp.setZ(i, 0.55 * (1 - u * u) * (1 - 0.5 * v * v)); }
     sg.computeVertexNormals();
     sg.rotateY(Math.PI / 2);
-    this.sail = new THREE.Mesh(sg, new THREE.MeshLambertMaterial({ color: 0xf3ead6, emissive: 0x3d3a33, side: THREE.DoubleSide }));
+    const cloth = clothMaps();
+    this.sail = new THREE.Mesh(sg, std({ color: 0xf3ead6, emissive: 0x3d3a33, side: THREE.DoubleSide, map: cloth?.map ?? null, normalMap: cloth?.normalMap ?? null,
+      roughnessMap: cloth?.roughnessMap ?? null, roughness: 1, envMapIntensity: 0.35, normalScale: new THREE.Vector2(0.6, 0.6) }));
     this.sail.position.set(0.45, MAST - 1.85, 0);
     const bow = new THREE.Mesh(new THREE.ConeGeometry(0.06, 1.6, 6), wood);
     bow.rotation.z = -Math.PI / 2 - 0.35;
@@ -1392,18 +1447,17 @@ export class World {
     // gunwale: a rounded rail along the hull's top edge, so the ship frames the view from the deck
     const rim = sh.getPoints(24).map(p => new THREE.Vector3(p.x, 0.52, -p.y));
     const rail = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rim, true), 120, 0.06, 6, true),
-      new THREE.MeshLambertMaterial({ color: 0x4a3322, emissive: 0x120c07 }));
+      std({ color: 0x4a3322, emissive: 0x120c07, roughness: 0.6 }));
     g.add(hull, deck, rail, mast, spar, this.sail, bow);
     // standing rigging: forestay, backstay and two shrouds a side, from the masthead to the rails
-    const rope = new THREE.MeshLambertMaterial({ color: 0x6b5638 }), up = new THREE.Vector3(0, 1, 0);
-    const top = new THREE.Vector3(0.3, MAST + 0.15, 0);
+    // (one instanced draw: a unit rope stretched to each length)
+    const rope = std({ color: 0x6b5638, roughness: 0.95 }), up = new THREE.Vector3(0, 1, 0);
+    const top = new THREE.Vector3(0.3, MAST + 0.15, 0), stays: THREE.Matrix4[] = [];
     for (const [x, y, z] of [[3.35, 0.6, 0], [-2.55, 0.6, 0], [0.05, 0.52, 1.07], [0.05, 0.52, -1.07], [-0.75, 0.52, 1.0], [-0.75, 0.52, -1.0]]) {
       const end = new THREE.Vector3(x, y, z), d = end.clone().sub(top), L = d.length();
-      const line = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, L, 4, 1, true), rope);
-      line.position.copy(top).addScaledVector(d, 0.5);
-      line.quaternion.setFromUnitVectors(up, d.normalize());
-      g.add(line);
+      stays.push(new THREE.Matrix4().compose(top.clone().addScaledVector(d, 0.5), new THREE.Quaternion().setFromUnitVectors(up, d.normalize()), new THREE.Vector3(1, L, 1)));
     }
+    g.add(instanced(new THREE.CylinderGeometry(0.012, 0.012, 1, 4, 1, true), rope, stays));
     // a pennant above the lantern, streaming aft and rippling with the wind (vertices moved in updateShipLook)
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.75, 5), wood);
     pole.position.set(0.3, MAST + 0.55, 0);
@@ -1412,19 +1466,19 @@ export class World {
     const pp = pg.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < pp.count; i++) { const u = -pp.getX(i) / 1.3; pp.setY(i, pp.getY(i) * (1 - 0.85 * u)); }
     this.pennantBase = Float32Array.from(pp.array as ArrayLike<number>);
-    this.pennant = new THREE.Mesh(pg, new THREE.MeshLambertMaterial({ color: 0xa8322a, emissive: 0x2a0806, side: THREE.DoubleSide }));
+    this.pennant = new THREE.Mesh(pg, std({ color: 0xa8322a, emissive: 0x2a0806, side: THREE.DoubleSide, normalMap: cloth?.normalMap ?? null, roughness: 0.9 }));
     this.pennant.position.set(0.28, MAST + 0.78, 0);
     g.add(pole, this.pennant);
     // the masthead lantern's cage around the glowing orb: a cap, a base and four posts in dark iron
-    const iron = new THREE.MeshLambertMaterial({ color: 0x1d1a17 }), cage = new THREE.Group();
+    const iron = std({ color: 0x2a2622, metalness: 0.75, roughness: 0.45, envMapIntensity: 1 }), cage = new THREE.Group();
     const cap = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.24, 8), iron); cap.position.y = 0.33;
     const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.06, 8), iron); ring.position.y = -0.27;
     cage.add(cap, ring);
-    for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + Math.PI / 4, post = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.56, 4), iron); post.position.set(Math.cos(a) * 0.22, 0.03, Math.sin(a) * 0.22); cage.add(post); }
+    cage.add(instanced(new THREE.CylinderGeometry(0.014, 0.014, 0.56, 4), iron, [0, 1, 2, 3].map(k => { const a = k * Math.PI / 2 + Math.PI / 4; return trs({ x: Math.cos(a) * 0.22, y: 0.03, z: Math.sin(a) * 0.22 }); })));
     cage.position.set(0.3, MAST + 0.35, 0);
     g.add(cage);
     // parts that morph in with the tradition of the sea (scaled from 0 to 1 when it changes)
-    const dark = new THREE.MeshLambertMaterial({ color: 0x3a2a1e }), paint = new THREE.MeshLambertMaterial({ color: 0xf1ede4 }), ink = new THREE.MeshBasicMaterial({ color: 0x111111 });
+    const dark = std({ color: 0x3a2a1e }), paint = std({ color: 0xf1ede4, roughness: 0.5 }), ink = new THREE.MeshBasicMaterial({ color: 0x111111 });
     const dragon = new THREE.Group();                                         // Norse: a carved dragon head on a high stem
     const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.16, 1.5, 7), dark);
     neck.rotation.z = -0.5; neck.position.set(3.55, 1.1, 0);
@@ -1435,7 +1489,7 @@ export class World {
     const ama = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 4.2, 8), wood);
     ama.rotation.z = Math.PI / 2; ama.position.set(0.3, -0.25, 2.6);
     outrigger.add(ama);
-    for (const x of [-0.9, 1.5]) { const boom = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 2.7), wood); boom.position.set(x, 0.2, 1.35); outrigger.add(boom); }
+    outrigger.add(instanced(new THREE.BoxGeometry(0.1, 0.1, 2.7), wood, [-0.9, 1.5].map(x => trs({ x, y: 0.2, z: 1.35 }))));
     // a strip that follows the sail's curve at height y (sail space, before its quarter turn), lifted off it by `off`
     const strip = (y: number, h: number, off: number, mat: THREE.Material) => {
       const g2 = new THREE.PlaneGeometry(2.9, h, 10, 1), q = g2.attributes.position as THREE.BufferAttribute;
@@ -1444,7 +1498,7 @@ export class World {
       return new THREE.Mesh(g2, mat);
     };
     const battens = new THREE.Group();                                       // Chinese and Japanese junk rig: battened sail
-    const battenMat = new THREE.MeshLambertMaterial({ color: 0x3a2a1e, side: THREE.DoubleSide });
+    const battenMat = std({ color: 0x3a2a1e, side: THREE.DoubleSide });
     for (let k = 0; k < 5; k++) { battens.add(strip(-1.0 + k * 0.5, 0.07, 0.03, battenMat), strip(-1.0 + k * 0.5, 0.07, -0.03, battenMat)); }
     this.sail.add(battens);
     const oculus = new THREE.Group();                                        // Greek: painted eyes on the bow
@@ -1455,11 +1509,11 @@ export class World {
       oculus.add(w, p);
     }
     const stern = new THREE.Group();                                         // Egyptian: papyrus-bundle stern curling inboard
-    for (let k = 0; k < 6; k++) { const a = k / 5; const seg = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.42, 6), wood); seg.position.set(-2.7 - 0.25 * Math.sin(a * 2.2), 0.4 + a * 1.6, 0); seg.rotation.z = 0.4 + a * 1.6; stern.add(seg); }
+    stern.add(instanced(new THREE.CylinderGeometry(0.1, 0.12, 0.42, 6), wood, [0, 1, 2, 3, 4, 5].map(k => { const a = k / 5; return trs({ x: -2.7 - 0.25 * Math.sin(a * 2.2), y: 0.4 + a * 1.6, z: 0 }, new THREE.Euler(0, 0, 0.4 + a * 1.6)); })));
     this.shipParts = { norse: dragon, polynesian: outrigger, junk: battens, greek: oculus, egyptian: stern };
     for (const part of Object.values(this.shipParts)) { part.scale.setScalar(0.001); part.visible = false; if (part !== battens) g.add(part); }
     this.sailBands = new THREE.Group();                                      // one gold band per stage cleared, sewn on both faces
-    const gold = new THREE.MeshBasicMaterial({ color: 0xffcf6b, side: THREE.DoubleSide });
+    const gold = glow(new THREE.MeshBasicMaterial({ color: 0xffcf6b, side: THREE.DoubleSide }), 1.5);
     for (let k = 0; k < 5; k++) {
       const band = new THREE.Group();
       band.add(strip(0.95 - k * 0.2, 0.09, 0.02, gold), strip(0.95 - k * 0.2, 0.09, -0.02, gold));
@@ -1482,15 +1536,15 @@ export class World {
     this.lanternLight.position.set(0.3, MAST + 0.35, 0);
     this.ship.add(this.lanternLight);
     this.foamTex = foamTexture();
-    const foam = this.foamMat = new THREE.MeshBasicMaterial({ map: this.foamTex, vertexColors: true, transparent: true, depthWrite: false, fog: true, side: THREE.DoubleSide,
-      color: this.foamTex ? 0xffffff : 0xe8eef2, opacity: this.foamTex ? 0.9 : 0.35 });
+    const foam = this.foamMat = glow(new THREE.MeshBasicMaterial({ map: this.foamTex, vertexColors: true, transparent: true, depthWrite: false, fog: true, side: THREE.DoubleSide,
+      color: this.foamTex ? 0xffffff : 0xe8eef2, opacity: this.foamTex ? 0.9 : 0.35 }), 1.15);   // (keeps its white through the tone curve)
     this.wakes = [new Ribbon(70, foam, 0.55, 0.35, 0, 7), new Ribbon(30, foam, 0.25, 0.25, 1.1, 2.6), new Ribbon(30, foam, 0.25, 0.25, 1.1, 2.6)];
     for (const r of this.wakes) { r.mesh.renderOrder = 2; this.scene.add(r.mesh); }
     const N = 90, pos = new Float32Array(N * 3).fill(0);
     this.sprayV = new Float32Array(N * 4);
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
-    this.spray = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.08, map: this.dotTex, color: 0xf2f7fa, transparent: true, opacity: 0.6, depthWrite: false }));
+    this.spray = new THREE.Points(g, glow(new THREE.PointsMaterial({ size: 0.08, map: this.dotTex, color: 0xf2f7fa, transparent: true, opacity: 0.6, depthWrite: false }), 1.3));
     this.spray.frustumCulled = false;
     this.spray.visible = false;
     this.scene.add(this.spray);
@@ -1556,11 +1610,20 @@ export class World {
     this.sail.scale.set(billow, this.reef, 1);
     this.sail.position.y = MAST - 0.6 - 1.25 * this.reef;
     const sailC = this.tmpC.set(SAIL_COLOR[name ?? "calm"]);
-    const sm = this.sail.material as THREE.MeshLambertMaterial;
+    const sm = this.sail.material as ShipMat;
     sm.color.lerp(sailC, k);
     // the hull colour multiplies the planking; an Inuit sea gets a seal-skin hull (umiak), so no planks
     const skin = this.myth?.culture === "inuit";
-    if (this.planks && (this.hullMat.map === null) !== skin) { this.hullMat.map = skin ? null : this.planks; this.hullMat.needsUpdate = true; }
+    if (this.planks && (this.hullMat.map === null) !== skin) {
+      const P = this.plankPBR;
+      const H = this.hullMat;
+      H.map = skin ? null : this.planks;
+      if (H instanceof THREE.MeshStandardMaterial) {
+        H.normalMap = skin ? null : P?.normalMap ?? null; H.roughnessMap = skin ? null : P?.roughnessMap ?? null;
+        H.roughness = skin ? 0.6 : 1;
+      }
+      H.needsUpdate = true;
+    }
     this.hullMat.color.lerp(this.tmpC2.set(skin ? 0xb79a72 : !this.planks ? (name === "low_mood" ? 0x5e4a38 : 0x7a5434) : name === "low_mood" ? 0x9a8470 : 0xd9b899), k);
     const cul = this.myth?.culture ?? null;
     const want: Record<string, boolean> = { norse: cul === "norse", polynesian: cul === "polynesian", junk: cul === "chinese" || cul === "japanese",
@@ -1665,7 +1728,7 @@ export class World {
     g.fillText(L.name, 256, 48);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, fog: false }));
+    const sp = new THREE.Sprite(displayReferred(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, fog: false })));
     sp.scale.set(17, 3.2, 1);
     sp.position.set(L.x, L.y + 22 * L.size, L.z);
     this.scene.add(sp);
@@ -1736,6 +1799,7 @@ export class World {
 
   /** Replace the inner world. The explorer stays where it is if there is land there. */
   setSpec(spec: WorldSpec) {
+    this.qualityGrace();   // a new world builds and streams in: not a measure of the device
     this.specV = validateSpec(spec);
     this.terrain = new Terrain(this.specV);
     for (const c of this.chunks.values()) { this.scene.remove(c.mesh); c.mesh.geometry.dispose(); }
@@ -2256,7 +2320,9 @@ export class World {
   private rockMat: THREE.MeshStandardMaterial | null = null;
   /** Sea rock: photographed rock with its normal map, smooth shading, matte where dry and glossier where wet. */
   private makeRockMat(): THREE.MeshStandardMaterial {
-    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0, normalScale: new THREE.Vector2(1.1, 1.1) });
+    const pbr = !!this.gfx && this.gfx.pbr;   // procedural roughness: glossy wet base, matte dry top
+    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: pbr ? 1 : 0.82, metalness: 0, normalScale: new THREE.Vector2(1.1, 1.1),
+      roughnessMap: pbr ? (this.rockRough ??= rockRoughnessMap()) : null, envMapIntensity: 0.6 });
     this.rockMat = m; this.updateRockMat(); return m;
   }
   private updateRockMat() {
@@ -2348,15 +2414,16 @@ export class World {
       this.rockMat = this.makeRockMat();
     }
     const g = new THREE.Group();
-    const n = 3 + Math.floor(Math.random() * 3);
-    for (let k = 0; k < n; k++) {
-      const m = new THREE.Mesh(this.rockGeo, this.rockMat!);
+    const n = 3 + Math.floor(Math.random() * 3), rocks: THREE.Matrix4[] = [];
+    for (let k = 0; k < n; k++) {   // one instanced draw per cluster
+      const m = new THREE.Object3D();
       const s = 1.6 + Math.random() * 1.8;
       m.scale.set(s * (0.8 + Math.random() * 0.4), s * (1.4 + Math.random() * 1.6), s * (0.8 + Math.random() * 0.4));
       m.position.set((Math.random() - 0.5) * 6, T.waterY + m.scale.y * 0.35, (Math.random() - 0.5) * 6);
       m.rotation.set(Math.random() * 0.4, Math.random() * 6.28, Math.random() * 0.4);
-      g.add(m);
+      m.updateMatrix(); rocks.push(m.matrix.clone());
     }
+    g.add(instanced(this.rockGeo, this.rockMat!, rocks));
     g.position.set(x, 0, z);
     this.scene.add(g);
     this.hazards.push({ g, x, z, state: "ahead" });
@@ -2579,7 +2646,7 @@ export class World {
     if (!this.ok) return;
     if (!this.isleMats) this.isleMats = {
       body: new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }),
-      glow: new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending }),
+      glow: glow(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending }), 2.2),
     };
     const gk = `${m.kind}|${m.cleared}`;
     let G = this.isleGeo.get(gk);
@@ -2680,7 +2747,7 @@ export class World {
       }
       const behind = (h.x - P.x) * Math.cos(this.heading) + (h.z - P.z) * Math.sin(this.heading) < -10;
       if ((h.state !== "ahead" && behind && d > 30) || d > 160 || !play) {
-        this.scene.remove(h.g); this.hazards.splice(i, 1);
+        this.scene.remove(h.g); this.disposeGroup(h.g); this.hazards.splice(i, 1);
       }
     }
     this.aim = null;
@@ -2739,7 +2806,8 @@ export class World {
     } else if (S && S.phase === "gate") {
       this.calmMeter = 1;
       const d = Math.hypot(S.gx - P.x, S.gz - P.z);
-      if (S.gate) S.gate.children[2].rotation.y += dt * 0.6;
+      const beam = S.gate?.getObjectByName("gate-beam");
+      if (beam) beam.rotation.y += dt * 0.6;
       if (d < 11 || this.time - S.gateAt > 45) this.endStage(true);
     } else if (cmd === "relax" && edge && play && !this.carried && !this.flight && this.helmLive) {   // shorten sail
       this.sailK = 0.45; this.sailUntil = this.time + 6;
@@ -2756,7 +2824,7 @@ export class World {
   private ensureGateMats() {
     if (!this.gateMats.length) this.gateMats = [
       new THREE.MeshLambertMaterial({ color: 0xcfc6b4 }),
-      new THREE.MeshBasicMaterial({ color: 0xffd58a, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
+      glow(new THREE.MeshBasicMaterial({ color: 0xffd58a, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }), 2),
     ];
   }
 
@@ -2800,13 +2868,33 @@ export class World {
     this.ensureGateMats();
     const box = new THREE.BoxGeometry(0.01, 0.01, 0.01), tmp = new THREE.Group();
     tmp.add(new THREE.Mesh(this.rockGeo, this.rockMat!), ...this.gateMats.map(m => new THREE.Mesh(box, m)),
-      new THREE.Mesh(box, this.chunkMat), new THREE.Mesh(box, this.leafMat));
+      new THREE.Mesh(box, this.chunkMat), new THREE.Mesh(box, this.leafMat),
+      // sea rocks and gate pillars are drawn instanced (graphics.ts): their instanced programs too
+      instanced(this.rockGeo, this.rockMat!, [new THREE.Matrix4()]), instanced(box, this.gateMats[0], [new THREE.Matrix4()]));
     this.scene.add(tmp);
     const hidden: THREE.Object3D[] = [];
     this.scene.traverse(o => { if (!o.visible) { hidden.push(o); o.visible = true; } });
-    try { this.renderer.compile(this.scene, this.camera); }
+    // three keys programs on the output colour space: the screen (plain render) is sRGB, the HDR scene and
+    // reflection targets are linear. The variant the first frames use compiles now; the other one, needed only
+    // if the governor or performance mode switches the post pass, compiles in parallel where the GPU allows it
+    const r = this.renderer, G = this.gfx, postFirst = !!G && G.features().post;
+    try {
+      if (postFirst) G!.withLinearTarget(() => r.compile(this.scene, this.camera));
+      else r.compile(this.scene, this.camera);
+      const other = () => { r.compileAsync(this.scene, this.camera).catch(() => { /* compiled on first use */ }); };
+      if (postFirst) other();
+      else if (G && G.deviceTier !== "low") G.withLinearTarget(other);
+    }
     catch { /* a context that can't compile up front still compiles on first draw */ }
-    finally { for (const o of hidden) o.visible = false; this.scene.remove(tmp); box.dispose(); }
+    finally { for (const o of hidden) o.visible = false; this.scene.remove(tmp); tmp.traverse(o => { if (o instanceof THREE.InstancedMesh) o.dispose(); }); box.dispose(); }
+  }
+
+  /** Frees what a removed rock cluster or gate owns: instance buffers, and geometry not shared with others. */
+  private disposeGroup(g: THREE.Object3D) {
+    g.traverse(o => {
+      if (o instanceof THREE.InstancedMesh) o.dispose();
+      if (o instanceof THREE.Mesh && o.geometry !== this.rockGeo) o.geometry.dispose();
+    });
   }
 
   /** The stage's way out: a pair of stone pillars and a column of light in open water ahead. */
@@ -2823,12 +2911,9 @@ export class World {
     this.ensureGateMats();
     const [stone, light] = this.gateMats, g = new THREE.Group(), y = T.waterY;
     const a = Math.atan2(gz - P.z, gx - P.x);
-    for (const sw of [-1, 1]) {
-      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.2, 16, 10), stone);
-      p.position.set(-Math.sin(a) * sw * 7, y + 6, Math.cos(a) * sw * 7);
-      g.add(p);
-    }
+    g.add(instanced(new THREE.CylinderGeometry(0.9, 1.2, 16, 10), stone, [-1, 1].map(sw => trs({ x: -Math.sin(a) * sw * 7, y: y + 6, z: Math.cos(a) * sw * 7 }))));
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 5.5, 70, 20, 1, true), light);
+    beam.name = "gate-beam";   // it turns slowly (updateStage); found by name, as the instanced pillars changed the children
     beam.position.y = y + 30;
     g.add(beam);
     const lintel = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.4, 17), stone);
@@ -2845,7 +2930,7 @@ export class World {
   private endStage(cleared: boolean) {
     const S = this.stage;
     if (!S) return;
-    if (S.gate) { this.scene.remove(S.gate); S.gate.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose(); }); }
+    if (S.gate) { this.scene.remove(S.gate); this.disposeGroup(S.gate); }
     this.stage = null; this.regFrom = null;
     if (!cleared) { this.calmMeter = 0; return; }
     const P = this.pos, secs = Math.round(this.time - S.start);
@@ -2870,7 +2955,7 @@ export class World {
 
   private lightBeacon(L: Landmark, toast = true) {
     this.lit.add(L.key);
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.dotTex, color: new THREE.Color("#ffb347"), transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const sp = new THREE.Sprite(glow(new THREE.SpriteMaterial({ map: this.dotTex, color: new THREE.Color("#ffb347"), transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }), 2.2));
     sp.position.copy(this.beaconAt(L));
     sp.scale.set(16, 16, 1);
     this.scene.add(sp);
@@ -2883,7 +2968,7 @@ export class World {
     for (const b of this.beacons2.values()) { this.scene.remove(b); b.material.dispose(); }
     this.beacons2.clear(); this.lit.clear();
     this.carried = null; this.aim = null;
-    for (const h of this.hazards) this.scene.remove(h.g);
+    for (const h of this.hazards) { this.scene.remove(h.g); this.disposeGroup(h.g); }
     this.hazards = []; this.dodges = 0; this.hits = 0; this.recoveries = []; this.regFrom = null; this.calmMeter = 0;
     if (this.stage) this.endStage(false);
     this.stages = []; this.havenUntil = 0; this.calmBar = 0.35; this.flight = null; this.helmUntil = 0; this.sailUntil = 0;
@@ -3191,6 +3276,8 @@ export class World {
     if (!this.host || this.inVR) return;
     const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight);
     this.renderer.setSize(w, h, false);
+    const db = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.gfx?.setSize(db.x, db.y);   // frees the post targets; they are made again at the new size
     for (const c of [this.camera, this.armCamera]) { c.aspect = w / h; c.updateProjectionMatrix(); }
   }
 
@@ -3225,6 +3312,10 @@ export class World {
     try { this.frameBody(t); }
     catch (e) { if (!this.frameErr) { this.frameErr = true; console.error("world frame failed:", e); } }
   }
+  private drawSig = "";
+  private lastAdapt = -1;
+  /** Time since the last frame the governor saw (unclamped: a slow software-GL frame counts in full). */
+  private rawDt(t: number): number { const d = this.lastAdapt < 0 ? 0 : (t - this.lastAdapt) / 1000; this.lastAdapt = t; return d; }
   private frameBody(t: number) {
     const dt = Math.max(0, Math.min(0.25, (t - this.last) / 1000));
     this.last = t;
@@ -3234,51 +3325,139 @@ export class World {
     this.cur.v = slewToward(this.cur.v, this.target.v, dt);
     this.cur.a = slewToward(this.cur.a, this.target.a, dt);
     const vr = this.inVR;
-    if (!vr && (!this.host || this.host.clientWidth === 0 || document.hidden)) return;   // view not on screen
-    if (this.paused && t - this.lastRender < 1000) return;   // ~1 fps while hidden behind a card
+    // (frames not drawn are not frame times: the governor's clock starts again on the next frame drawn)
+    if (!vr && (!this.host || this.host.clientWidth === 0 || document.hidden)) { this.lastAdapt = -1; return; }   // view not on screen
+    if (this.paused && t - this.lastRender < 1000) { this.lastAdapt = -1; return; }   // ~1 fps while hidden behind a card
     if (this.mode === "world") {
       this.updateWorld(dt, motion);
       this.streamChunks(this.chunks.size < 9 ? 40 : 6);
       this.placeArrived();
     } else this.updateArm();
-    if (!this.paused && !vr) this.adapt(dt);   // the headset sets its own resolution
+    // a different way of drawing (phone VR, a headset, the arm view, a pause) gives the governor a few seconds' grace
+    const sig = `${this.mode}|${this.phoneMode}|${vr}|${this.paused}`;
+    if (sig !== this.drawSig) { this.drawSig = sig; this.qualityGrace(); this.applyRung(false); }
+    if (!this.paused && !vr) this.adapt(this.rawDt(t));   // the headset sets its own resolution
+    else this.lastAdapt = -1;
     this.lastRender = t;
-    if (this.mode === "world" && this.phoneMode === "stereo" && !vr) this.renderStereo();
-    else if (this.mode === "world") this.renderer.render(this.scene, this.camera);
-    else this.renderer.render(this.armScene, this.armCamera);
+    this.draw(vr, dt);
+  }
+
+  /** The frame: plain (low tier, a headset, the arm view) or through graphics.ts (reflection, HDR scene, bloom,
+   * tone curve and grade), on one screen or both eyes of phone VR. */
+  private draw(vr: boolean, dt: number) {
+    const r = this.renderer, P = POST_UNIFORMS, U = this.U, G = this.gfx;
+    const stereo = this.mode === "world" && this.phoneMode === "stereo" && !vr;
+    const natural = U.uNatural.value > 0.5;
+    const want = G && this.mode === "world" && !vr ? G.features(stereo) : { post: false, bloom: false, refl: 0 };
+    // the reflection only where it is seen: the natural style's water samples it; and only with the sea on screen
+    const fx = G ? G.frame(dt, want, natural && want.refl > 0 && this.seaOnScreen()) : null;
+    const post = !!fx && fx.post;
+    U.uPost.value = post ? 1 : 0; U.uDetail.value = post ? 1 : 0;
+    P.uPostFX.value = post ? 1 : 0; P.uPostAces.value = post && natural ? 1 : 0;
+    U.uReflOn.value = 0;
+    if (this.mode !== "world") { r.render(this.armScene, this.armCamera); return; }
+    if (!vr) this.updateEnv(false);   // kept current while the post pass is shed: the PBR materials still use it
+    if (!G || !fx || !post) { if (stereo) this.renderStereo(); else r.render(this.scene, this.camera); return; }
+    // medium: a nearer mirror (fewer far chunks) without the small moving things
+    const lite = G.deviceTier !== "high";
+    if (fx.refl > 0) G.renderReflection(this.scene, this.camera, this.terrain.waterY, fx.refl, fx.kRefl, lite ? this.noReflectLite : this.noReflect, lite ? 320 : Infinity);
+    // the grade follows the world's light: shadows lean to the sky's hue, highlights to the sun's; lanterns glow
+    // more at night; phone viewer lenses vignette already, so stereo gets less
+    const tint = (c: THREE.Color, out: THREE.Color, k: number) => { const l = Math.max(1e-3, (c.r + c.g + c.b) / 3); out.setRGB(0.5 + k * (c.r / l - 1), 0.5 + k * (c.g / l - 1), 0.5 + k * (c.b / l - 1)); };
+    tint(U.uTop.value, G.grade.shadowTint, 0.3); tint(U.uSunColor.value, G.grade.highTint, 0.3);
+    G.grade.vignette = stereo ? 0.1 : 0.22;
+    // a little more glow at night (lanterns against the dark), never a haze; the stylised worlds bloom from a lower
+    // threshold so their emissive bits (neon lines, glowing features) glow
+    G.bloom.strength = 0.38 + 0.17 * U.uNight.value;
+    G.bloom.threshold = natural ? 2.0 : 1.5;
+    const size = r.getSize(new THREE.Vector2());
+    if (stereo) { this.updateStereoCams(); G.renderPost(this.scene, [this.stereo.cameraL, this.stereo.cameraR], fx, natural, size); }
+    else G.renderPost(this.scene, [this.camera], fx, natural, size);
+  }
+  private frustumCorner = new THREE.Vector3();
+  /** Whether any of the sea is in view: some corner of the view frustum lies below the water plane. */
+  private seaOnScreen(): boolean {
+    const c = this.frustumCorner, wy = this.terrain.waterY;
+    this.camera.updateMatrixWorld();
+    for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) {
+      c.set(x, y, z).unproject(this.camera);
+      if (c.y < wy) return true;
+    }
+    return false;
+  }
+  /** What the sea never mirrors: itself, the sky (the water shader reflects that already), and the small
+   * transparent things (sprites, particles, the wake and the course chevrons) a low-resolution mirror would smear. */
+  private lifeSet: Set<THREE.Object3D> | null = null;
+  private noReflectLite = (o: THREE.Object3D): boolean =>
+    this.noReflect(o) || o === this.birds || (this.lifeSet ??= new Set(Object.values(this.life))).has(o);
+  private noReflect = (o: THREE.Object3D): boolean =>
+    o === this.water || o === this.sky || o === this.beacons || o === this.rig
+    || o instanceof THREE.Sprite || o instanceof THREE.Points || this.wakes.some(w => w.mesh === o);
+  private envSky: THREE.Mesh | null = null;
+  private envCheck = -1e9;
+  /** The sky as a prefiltered environment map for the ship's and rocks' PBR materials (medium and high tiers),
+   * rendered again when the sky's colours have moved (a mood shift, a new world), at most every few seconds. */
+  private updateEnv(force: boolean) {
+    const G = this.gfx, U = this.U;
+    if (!G || !G.envOn || this.inVR || (!force && this.time - this.envCheck < 1)) return;
+    this.envCheck = this.time;
+    if (!this.envSky) this.envSky = new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), this.sky.material);
+    const q = (c: THREE.Color) => `${Math.round(c.r * 20)},${Math.round(c.g * 20)},${Math.round(c.b * 20)}`;
+    const d = U.uSunDir.value;
+    const key = `${q(U.uTop.value)}|${q(U.uHorizon.value)}|${q(U.uSunColor.value)}|${Math.round(d.x * 10)},${Math.round(d.y * 10)},${Math.round(d.z * 10)}|${U.uSkyOn.value}|${(U.tSky.value as THREE.Texture).id}|${Math.round(U.uNight.value * 10)}|${Math.round(U.uSkyMix.value * 10)}`;
+    const post = U.uPost.value;
+    const tex = G.updateEnv(this.envSky, key, force ? 0 : G.deviceTier === "high" ? 5 : 12, () => { U.uPost.value = 1; }, () => { U.uPost.value = post; });
+    if (tex && this.scene.environment !== tex) this.scene.environment = tex;
+  }
+
+  private updateStereoCams() {
+    this.camera.updateMatrixWorld();
+    this.stereo.eyeSep = 0.064;
+    this.stereo.aspect = 0.5;
+    this.stereo.update(this.camera);
   }
 
   /** Split screen for a phone viewer: left and right eyes 64 mm apart, each half of the screen. */
   private renderStereo() {
     const r = this.renderer, size = r.getSize(new THREE.Vector2()), w = Math.floor(size.x / 2), hgt = size.y;
-    this.camera.updateMatrixWorld();
-    this.stereo.eyeSep = 0.064;
-    this.stereo.aspect = 0.5;
-    this.stereo.update(this.camera);
+    this.updateStereoCams();
     r.setScissorTest(true);
     r.setScissor(0, 0, w, hgt); r.setViewport(0, 0, w, hgt); r.render(this.scene, this.stereo.cameraL);
     r.setScissor(w, 0, w, hgt); r.setViewport(w, 0, w, hgt); r.render(this.scene, this.stereo.cameraR);
     r.setScissorTest(false); r.setViewport(0, 0, size.x, hgt);
   }
 
-  private adapt(dt: number) {
-    this.frameEma += (dt - this.frameEma) * 0.1;
-    // aim for a steady 60 fps (below ~50 a moving camera looks choppy): lower the resolution quickly when slow, draw
-    // less world if that is not enough, raise slowly
-    if (this.frameEma > 1 / 50) { this.slowFor += dt; this.fastFor = 0; }
-    else if (this.frameEma < 1 / 58) { this.fastFor += dt; this.slowFor = 0; }
-    else { this.slowFor = 0; this.fastFor = 0; }
-    let next = this.pr;
-    if (this.slowFor > 1.5 && this.pr <= 0.6 && this.radius > 2) { this.radius = 2; this.slowFor = 0; }
-    else if (this.slowFor > 3 && this.pr <= 0.6 && this.radius <= 2 && this.pr > 0.45) next = 0.45;   // last resort
-    if (this.slowFor > 0.8 && this.pr > 0.6) next = Math.max(0.6, this.pr * 0.8);   // below 0.6 the world turns to mush
-    else if (this.fastFor > 4 && this.pr < this.maxPR) next = Math.min(this.maxPR, this.pr / 0.85);
-    if (next !== this.pr) {
-      this.pr = next;
-      this.slowFor = 0; this.fastFor = 0;
-      this.renderer.setPixelRatio(this.pr);
-      this.resize();
+  /** The quality governor (graphics.ts) decides; this applies its rung: effects, render scale and horizon. */
+  private adapt(rawDt: number) {
+    const G = this.gfx;
+    if (!G) return;
+    const stereo = this.phoneMode === "stereo", cap = Math.min(this.maxPR, G.prCap(stereo));
+    const r = G.gov.tick(rawDt, (a, b) => G.same(a, b, stereo, cap));
+    if (r === "probe") G.snapFx();
+    if (r) this.applyRung(false);
+  }
+  private wasNear = false;
+  /** A few seconds without quality decisions (an interrupted probe puts its rung back at once). */
+  private qualityGrace() {
+    const G = this.gfx;
+    if (!G) return;
+    const probing = G.gov.probing;
+    G.gov.grace(3);
+    if (probing) { G.snapFx(); if (this.ok) this.applyRung(false); }
+  }
+  /** Set the render scale and horizon of the governor's current rung (effects are read from it each frame). */
+  private applyRung(force: boolean) {
+    const G = this.gfx;
+    if (!G || !this.renderer) return;
+    const R = G.gov.rung, stereo = this.phoneMode === "stereo";
+    const pr = Math.min(R.pr, this.maxPR, G.prCap(stereo));
+    // the nearer horizon only changes when the rung's does (so a horizon set from outside is left alone)
+    if (R.near !== this.wasNear || force) {
+      if (R.near) this.radius = Math.min(this.radius, 2);
+      else if (this.wasNear) this.radius = this.perf ? Math.min(RADIUS, 2) : RADIUS;
+      this.wasNear = R.near;
     }
+    if (pr !== this.pr || force) { this.pr = pr; this.renderer.setPixelRatio(pr); this.resize(); }
   }
 
   get renderScale(): number { return this.pr; }
