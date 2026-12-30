@@ -5,6 +5,7 @@
 //   so the journey is a record of the session (time as the fourth dimension).
 // Arm scene (Arm view): the digital twin of the RoArm-M2 on its pedestal, with the paper and pen trail.
 // Every brightness change passes the photosensitive slew limit (safety.ts, WCAG 2.3.1).
+import { tally } from "./history";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { slewToward } from "./safety";
@@ -1846,7 +1847,7 @@ export class World {
   }
   get spec(): WorldSpec { return this.specV; }
   /** The person's dominant calibrated state (or null). It picks the weather and thickens haze or cloud. */
-  setBrainState(name: string | null, live = name !== null, pCalm: number | null = null) { this.brainState = name; this.statesLive = live; this.calmP = pCalm; }
+  setBrainState(name: string | null, live = name !== null, pCalm: number | null = null) { this.brainState = name; this.statesLive = live; this.calmP = pCalm; tally(name, live); }
   private calmP: number | null = null;   // personal-state model's probability of calm (feeds the calm meter when live)
   private statesLive = false;   // a personal-state model is decoding: the realm follows it alone
   get chunkCount(): number { return this.chunks.size; }

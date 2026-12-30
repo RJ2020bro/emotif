@@ -9,6 +9,7 @@ import { Sonifier, Announcer } from "./sonify";
 import { CortexSource } from "./cortex";
 import { STATES, STATE_LABEL, calibrateStates, validateStates, type PersonalStates, type StateName, type StateWindow } from "./states";
 import { CheckinAccumulator, MIN_DAYS, trends, type CheckinEntry } from "./checkin";
+import { drawWeek, onHistory, weekSummary, STATE_COLOR } from "./history";
 import { AlphaControl, type Command } from "./interact";
 import { Yoke, parseTrace, type YokeSample } from "./yoke";
 import { Ambience } from "./ambience";
@@ -293,6 +294,13 @@ class App {
     window.addEventListener("keyup", e => { this.world.lookKey(e.code, false); if (e.code === "KeyW") this.world.walkKey(false); });
     document.addEventListener("visibilitychange", () => this.ambience.pause(document.hidden));
     document.addEventListener("fullscreenchange", () => { $("fsBtn").textContent = document.fullscreenElement ? "Exit full screen" : "Full screen"; });
+    // Your week: redraw when the chart gets a size (its panel opens), when history saves, and every half minute
+    const cv = document.getElementById("weekPlot") as HTMLCanvasElement | null;
+    if (cv) {
+      const paint = () => { drawWeek(cv); const n = document.getElementById("weekNote"); if (n) n.textContent = weekSummary(); };
+      onHistory(paint); setInterval(paint, 30000);
+      if (window.ResizeObserver) new ResizeObserver(paint).observe(cv); else requestAnimationFrame(paint);
+    }
   }
 
   // ---------------------------------------------------------------- shell
@@ -904,6 +912,11 @@ class App {
           h("section", { class: "panel", id: "runSummary" }, h("h2", {}, "Results"), h("p", { class: "note" }, "Finished sessions appear here."))),
         h("div", { class: "cards" },
           h("section", { class: "panel" }, title("h2", "Personal mood profile", "personal state calibration"), h("div", { id: "statesReport" })),
+          h("section", { class: "panel" }, title("h2", "Your week", "time in each detected emotion"),
+            h("canvas", { id: "weekPlot", style: "width:100%;height:170px;display:block", role: "img", "aria-label": "Time in each detected emotion over the last seven days" }),
+            h("div", { class: "row", style: "flex-wrap:wrap;gap:6px 12px;margin:8px 0 4px" }, ...STATES.map(st => h("span", { class: "note", style: "display:inline-flex;align-items:center;gap:5px" },
+              h("i", { style: `width:10px;height:10px;border-radius:2px;background:${STATE_COLOR[st]};display:inline-block` }), STATE_LABEL[st]))),
+            h("p", { class: "note", id: "weekNote" })),
           h("details", { class: "panel fold" }, h("summary", {}, title("h2", "All protocols", "advanced: pick any task sequence")),
             list,
             h("label", { class: "check" }, h("input", { type: "checkbox", id: "recordRun", checked: true }), h("span", { id: "recordLabel" }, "Record EEG, events and ratings to this computer")),
